@@ -40,7 +40,7 @@ var helpMarkdown = goldmark.New(goldmark.WithExtensions(extension.GFM),
 
 var helpTemplate = template.Must(template.New("help").Parse(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Title}} · Shunio 数牛帮助</title><style>
+<title>{{.Title}} · Shunio 数牛帮助</title><link rel="icon" href="/brand/shunio-icon.png" type="image/png"><style>
 body{margin:0;background:#f7faf9;color:#20322d;font:16px/1.75 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:32px 24px 80px}a{color:#087c5c}header{border-bottom:1px solid #dbe8e2;padding-bottom:20px}input,button{font:inherit;padding:8px 12px;border:1px solid #b8cec4;border-radius:6px}input{max-width:65%}h1,h2,h3,h4{line-height:1.4;scroll-margin-top:24px}section{margin-top:28px}pre{padding:16px;background:#eaf1ee;overflow:auto;border-radius:8px}code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}table{border-collapse:collapse;display:block;overflow:auto}th,td{border:1px solid #cbded4;padding:8px}blockquote{border-left:3px solid #99bfae;padding-left:16px;color:#4d665a}nav ul{columns:2;column-width:280px}li{break-inside:avoid}footer{margin-top:48px;color:#60766b}article img{max-width:100%}
 </style></head><body><main><header><a href="/help/">Shunio 数牛 · 帮助中心</a>
 <form action="/help/" method="get"><input type="search" name="q" value="{{.Query}}" placeholder="搜索功能、配置与使用方法" aria-label="搜索帮助"><button type="submit">搜索</button></form></header>
@@ -106,7 +106,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'")
 	w.Header().Set("Cache-Control", "no-cache")
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(output.Bytes())
