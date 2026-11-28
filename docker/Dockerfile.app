@@ -15,13 +15,17 @@ RUN if [ -n "$APK_MIRROR_ARG" ]; then \
     apt-get update && \
     apt-get install -y --no-install-recommends git python3 ca-certificates curl build-essential cmake pkg-config && \
     rm -rf /var/lib/apt/lists/*
-ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo CARGO_BUILD_JOBS=2
 ENV PATH=/usr/local/cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
 COPY scripts/build_browserskill.sh scripts/browserskill-release.json ./scripts/
 ARG TARGETOS
 ARG TARGETARCH
-RUN bash scripts/build_browserskill.sh /opt/weknora/browserskill "${TARGETOS}/${TARGETARCH}"
+RUN --mount=type=cache,id=shunio-bsk-registry-${TARGETARCH},target=/usr/local/cargo/registry \
+    --mount=type=cache,id=shunio-bsk-git-${TARGETARCH},target=/usr/local/cargo/git \
+    --mount=type=cache,id=shunio-bsk-target-${TARGETARCH},target=/opt/build-cache/browserskill-target \
+    CARGO_TARGET_DIR=/opt/build-cache/browserskill-target \
+    bash scripts/build_browserskill.sh /opt/weknora/browserskill "${TARGETOS}/${TARGETARCH}"
 
 # Build stage
 FROM golang:1.26-bookworm AS builder
@@ -38,6 +42,7 @@ ARG APK_MIRROR_ARG
 ENV GOPRIVATE=${GOPRIVATE_ARG}
 ENV GOPROXY=${GOPROXY_ARG}
 ENV GOSUMDB=${GOSUMDB_ARG}
+ENV GOFLAGS=-p=2 CARGO_BUILD_JOBS=2
 
 # Install dependencies
 RUN if [ -n "$APK_MIRROR_ARG" ]; then \
@@ -56,18 +61,8 @@ COPY third_party/anydoc-go/go.mod third_party/anydoc-go/go.mod
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd/download cmd/download
 RUN go run cmd/download/duckdb/duckdb.go
-COPY . .
-RUN --mount=type=cache,target=/go/pkg/mod bash ./scripts/copy-licenses.sh /license-bundle
-
-# Get version and commit info for build injection
-ARG VERSION_ARG
-ARG COMMIT_ID_ARG
-ARG BUILD_TIME_ARG
-
-# Set build-time variables
-ENV VERSION=${VERSION_ARG}
-ENV COMMIT_ID=${COMMIT_ID_ARG}
-ENV BUILD_TIME=${BUILD_TIME_ARG}
+COPY third_party/anydoc-go third_party/anydoc-go
+COPY scripts/build-anydoc-lib.sh scripts/build-anydoc-lib.sh
 
 # Link the anydoc parser engine (office docs converted in-process, no
 # Python docreader). Default on so Hub / compose images ship a working
@@ -78,11 +73,21 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/app/third_party/anydoc-go/target \
     if [ "$WITH_ANYDOC" = "1" ]; then \
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain stable && \
         ./scripts/build-anydoc-lib.sh; \
     fi
+
+# Keep the native parser independent of business source and release metadata.
+# Cargo copies the final archive outside its target cache before this step.
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod bash ./scripts/copy-licenses.sh /license-bundle
+ARG VERSION_ARG
+ARG COMMIT_ID_ARG
+ARG BUILD_TIME_ARG
+ENV VERSION=${VERSION_ARG} COMMIT_ID=${COMMIT_ID_ARG} BUILD_TIME=${BUILD_TIME_ARG}
 
 # Build the application with version info. Mount the Go build cache as well as
 # the module cache: `COPY . .` invalidates this layer on every source change,
