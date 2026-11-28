@@ -45,3 +45,25 @@ func TestHTTPHelpRejectsMissingPagesAndUnsafeMarkdown(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, w.Code, target)
 	}
 }
+
+func TestHTTPHelpPreservesDeepMCPAndUnicodeHeadingAnchors(t *testing.T) {
+	lib, err := Default()
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	NewHTTPHandler(lib).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/help/03-features/08-mcp", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `<h5 id="mcp-tool-directory">持久目录的管理</h5>`)
+	assert.NotContains(t, w.Body.String(), "{#mcp-tool-directory}")
+	assert.Contains(t, w.Body.String(), `<h5 id="授权时序">授权时序</h5>`)
+
+	// Repeated Chinese headings in different sections share one page's slug
+	// namespace, exactly as the product index does.
+	lib, err = Load(fstest.MapFS{"03-features/deep.md": {Data: []byte("# 帮助\n\n## 一级\n\n##### 重复标题\n\n## 二级\n\n##### 重复标题\n\n###### 显式标题 {#固定-id}\n")}})
+	require.NoError(t, err)
+	w = httptest.NewRecorder()
+	NewHTTPHandler(lib).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/help/03-features/deep", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `<h5 id="重复标题">重复标题</h5>`)
+	assert.Contains(t, w.Body.String(), `<h5 id="重复标题-1">重复标题</h5>`)
+	assert.Contains(t, w.Body.String(), `<h6 id="固定-id">显式标题</h6>`)
+}

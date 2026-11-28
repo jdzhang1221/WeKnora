@@ -128,7 +128,10 @@ func classifyWeKnoraTemplate(name, image string) (standard, desktop bool) {
 // yet another one.
 func isStandardTemplateImage(image string) bool {
 	candidate := normalizeImageRepository(image)
-	return candidate != "" && candidate == normalizeImageRepository(DefaultDockerImage)
+	// Keep provider-specific Cube/E2B variants and previously configured
+	// upstream images recognizable after the customer's default repo changes.
+	return candidate != "" && (candidate == normalizeImageRepository(DefaultDockerImage) ||
+		candidate == normalizeImageRepository(DefaultCubeTemplateImage))
 }
 
 func isDesktopTemplateImage(image string) bool {

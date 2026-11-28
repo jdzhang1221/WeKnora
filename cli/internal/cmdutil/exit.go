@@ -120,17 +120,12 @@ func printErrorProse(w io.Writer, err error) {
 	fmt.Fprintln(w, err.Error())
 	var typed *Error
 	if errors.As(err, &typed) {
-		hint := typed.Hint
-		if hint == "" {
-			hint = defaultHint(typed.Code)
-		}
+		detail := ErrorToDetail(err)
+		hint := detail.Hint
 		if hint != "" {
 			fmt.Fprintf(w, "hint: %s\n", hint)
 		}
-		retry := typed.RetryArgv
-		if len(retry) == 0 {
-			retry = defaultRetryArgv(typed.Code)
-		}
+		retry := detail.RetryArgv
 		if len(retry) > 0 {
 			fmt.Fprintf(w, "retry: %s\n", strings.Join(retry, " "))
 		}

@@ -10,6 +10,7 @@ import (
 
 func TestDefaultConfig(t *testing.T) {
 	config := DefaultConfig()
+	require.Equal(t, "shunio/sandbox:hqcw1127-v1.0.0", config.DockerImage)
 
 	if config.Type != SandboxTypeDisabled {
 		t.Errorf("Expected default type to be disabled, got %s", config.Type)

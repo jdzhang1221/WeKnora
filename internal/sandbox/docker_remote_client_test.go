@@ -1295,9 +1295,16 @@ func TestDockerSettingsRejectHostNetworkAndPlaintextTCP(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestDockerSettingsRequireImage(t *testing.T) {
-	_, err := dockerSettingsFromConfig(&Config{Type: SandboxTypeDocker})
-	require.Error(t, err)
+func TestDockerSettingsDefaultToCustomerImageAndKeepExplicitImages(t *testing.T) {
+	for _, input := range []string{"", "  ", DefaultDockerImage, "wechatopenai/weknora-sandbox:main", "team/sandbox:custom"} {
+		settings, err := dockerSettingsFromConfig(&Config{Type: SandboxTypeDocker, DockerImage: input})
+		require.NoError(t, err)
+		want := strings.TrimSpace(input)
+		if want == "" {
+			want = DefaultDockerImage
+		}
+		require.Equal(t, want, settings.Image)
+	}
 }
 
 func TestDockerSessionCreateRequestDeletesIdleSandboxes(t *testing.T) {

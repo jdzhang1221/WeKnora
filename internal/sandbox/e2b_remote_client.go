@@ -529,7 +529,7 @@ const e2bPtyPromptOverrideCmd = `. /etc/weknora/pty-prompt.sh 2>/dev/null; ` +
 	`done`
 
 func (c *E2BRemoteClient) buildStandardTemplate(ctx context.Context) (*RemoteTemplate, error) {
-	builder := e2b.NewTemplate().FromImage(DefaultDockerImage).RunCmd(e2bPtyPromptOverrideCmd)
+	builder := e2b.NewTemplate().FromImage(DefaultE2BTemplateImage).RunCmd(e2bPtyPromptOverrideCmd)
 	build, err := builder.BuildInBackground(ctx, c.client, e2b.BuildConfig{
 		Name: StandardTemplateName,
 		// Creating a sandbox from a plain template name or ID resolves the
@@ -548,7 +548,7 @@ func (c *E2BRemoteClient) buildStandardTemplate(ctx context.Context) (*RemoteTem
 		ID:       build.TemplateID,
 		Name:     StandardTemplateName,
 		Status:   "building",
-		Image:    DefaultDockerImage,
+		Image:    DefaultE2BTemplateImage,
 		Standard: true,
 	}, nil
 }

@@ -876,7 +876,7 @@ func TestE2BBuildStandardTemplateOverridesPtyPrompt(t *testing.T) {
 	got, err := client.EnsureStandardTemplate(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "tpl-new", got.ID)
-	require.Equal(t, DefaultDockerImage, startBody.FromImage)
+	require.Equal(t, DefaultE2BTemplateImage, startBody.FromImage)
 	require.NotEmpty(t, startBody.Steps)
 	require.Equal(t, "run", startBody.Steps[0].Type)
 	require.Equal(t, e2bPtyPromptOverrideCmd, startBody.Steps[0].Args[0])
@@ -956,7 +956,7 @@ func TestE2BEnsureStandardTemplateIgnoresDesktopEnabled(t *testing.T) {
 	require.Equal(t, "tpl-cli", got.ID)
 	require.True(t, got.Standard)
 	require.False(t, got.Desktop)
-	require.Equal(t, DefaultDockerImage, startBody.FromImage)
+	require.Equal(t, DefaultE2BTemplateImage, startBody.FromImage)
 	require.NotEqual(t, DesktopTemplateName, postedName)
 }
 

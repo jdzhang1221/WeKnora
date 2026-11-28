@@ -18,7 +18,7 @@ func TestCustomerPagesPreserveCommandsAndVendorIdentity(t *testing.T) {
 
 func TestCustomerPagesExposeInstallOverrideAndDirectories(t *testing.T) {
 	data, err := fs.ReadFile(Pages, "01-getting-started/02-installation.md")
-	if err != nil || !strings.Contains(string(data), "compose.customer.yml") {
+	if err != nil || !strings.Contains(string(data), "compose.yml") {
 		t.Fatalf("customer installation page missing: %v", err)
 	}
 	entries, err := fs.ReadDir(Pages, ".")

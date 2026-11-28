@@ -9,6 +9,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/util"
 )
 
 // HTTPHandler serves the same embedded, versioned documentation used by the
@@ -34,7 +35,8 @@ type helpView struct {
 }
 
 var helpMarkdown = goldmark.New(goldmark.WithExtensions(extension.GFM),
-	goldmark.WithParserOptions(parser.WithAutoHeadingID()))
+	goldmark.WithParserOptions(parser.WithHeadingAttribute(),
+		parser.WithASTTransformers(util.Prioritized(helpHeadingTransformer{}, 100))))
 
 var helpTemplate = template.Must(template.New("help").Parse(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -78,9 +80,15 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view.Title = doc.Title
+		ids := &helpHeadingIDs{seen: map[string]bool{}}
+		ids.Put([]byte(slugify(doc.Title)))
 		for _, section := range doc.Sections {
+			if section.Anchor != "" {
+				ids.Put([]byte(section.Anchor))
+			}
 			var body bytes.Buffer
-			if err := helpMarkdown.Convert([]byte(section.Content), &body); err != nil {
+			if err := helpMarkdown.Convert([]byte(section.Content), &body,
+				parser.WithContext(parser.NewContext(parser.WithIDs(ids)))); err != nil {
 				http.Error(w, "Shunio help could not be rendered", http.StatusInternalServerError)
 				return
 			}

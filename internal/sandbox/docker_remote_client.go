@@ -155,7 +155,7 @@ func dockerSettingsFromConfig(cfg *Config) (dockerRuntimeSettings, error) {
 	}
 	image := strings.TrimSpace(cfg.DockerImage)
 	if image == "" {
-		return dockerRuntimeSettings{}, errors.New("sandbox: docker backend requires an image")
+		image = DefaultDockerImage
 	}
 	settings := dockerRuntimeSettings{
 		Image:       image,

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Tencent/WeKnora/cli/internal/build"
 	"github.com/Tencent/WeKnora/cli/internal/output"
 	sdk "github.com/Tencent/WeKnora/client"
 )
@@ -217,6 +218,11 @@ func ErrorToDetail(err error) *output.ErrDetail {
 		if len(retry) == 0 {
 			retry = defaultRetryArgv(typed.Code)
 		}
+		if len(retry) > 0 && retry[0] == "weknora" && build.CommandName != "weknora" {
+			retry = append([]string(nil), retry...)
+			retry[0] = build.CommandName
+		}
+		hint = build.DisplayText(hint)
 		// Build message without the code prefix — the envelope's separate
 		// "type" field already carries the code, so repeating it in "message"
 		// causes agents that render "{type}: {message}" to produce a doubled
