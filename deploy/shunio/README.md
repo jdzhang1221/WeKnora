@@ -173,3 +173,5 @@ sudo ./shunio sandbox-inventory \
 `--dockerhub-mirror` 只接受无凭据、无协议、无路径的 `HOST[:PORT]`，只在临时 git archive 上下文改写四个 Dockerfile 的 Docker Hub FROM 引用（官方单名加 `library/`，保留 tag 和 `@sha256`）。原源码/提交不变；ghcr、其他非Hub仓库、构建阶段引用如 `FROM runtime AS sandbox` 保持原样。代理不代替 npm/apt/Go 下载网络。manifest 的 `build_options` 记录代理来源。
 
 `--use-local-dependencies` 仅使用本机已存在的六项精确运行依赖标签；构建前就检查全部 `linux/amd64` 和有效 RepoDigest。缺镜像、架构错误或缺摘要直接失败，不静默联网拉取或退回其他版本；仍生成客户发布别名并记录本次实际 ID、RepoDigest 和 `used_local_cache`。该选项不表示四个自建镜像的 FROM 无需下载。未启用此选项时，依赖拉取行为保持不变。
+
+Debian 软件包源下载不稳定时，可额外加 `--apt-mirror mirrors.ustc.edu.cn`（或另一个经审核、提供 `/debian` 与 `/debian-security` 的镜像 HOST[:PORT]）。该参数只影响镜像构建：app/sandbox 收到 `APK_MIRROR_ARG=HOST`，docreader 收到 `APT_MIRROR=http://HOST`，frontend 不传此参数。manifest 的 `build_options.apt_mirror` 记录本次来源；默认不指定时保留 Dockerfile 原源。即使下载使用 HTTP，APT 仍验证 Debian 官方签名和软件包哈希；不关闭 GPG 校验，不使用 trusted=yes 或允许未认证软件包。镜像站只能提供原始已签名仓库，不应替换其信任密钥。

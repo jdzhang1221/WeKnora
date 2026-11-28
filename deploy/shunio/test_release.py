@@ -4,6 +4,9 @@ import importlib.util
 import json
 import os
 import shutil
+import io
+import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +108,55 @@ class ReleaseSafetyTests(unittest.TestCase):
         with patch.object(release, 'inspect_image', return_value=image), patch.object(release, 'run') as mutation:
             release.dependency_image('redis:7.0-alpine')
             mutation.assert_called_once_with(['docker', 'pull', '--platform', 'linux/amd64', 'redis:7.0-alpine'])
+
+    @unittest.skipIf(sys.version_info < (3, 12), 'Build archive safety requires Python 3.12+')
+    def test_build_apt_mirror_dispatch_and_manifest_are_recorded(self):
+        for apt_mirror in [None, 'MIRRORS.USTC.EDU.CN:80']:
+            with self.subTest(apt_mirror=apt_mirror):
+                destination = self.directory / ('release-mirror' if apt_mirror else 'release-default')
+                args = argparse.Namespace(output=str(destination), skill_images=None, with_cli=False,
+                    dockerhub_mirror=None, apt_mirror=apt_mirror, use_local_dependencies=True)
+                calls = []
+                def fake_run(command, **kwargs):
+                    calls.append(command)
+                    if command[0] == 'git':
+                        archive = Path(command[command.index('-o') + 1])
+                        with tarfile.open(archive, 'w') as bundle:
+                            for name in ['compose.yml','customer.env.example','release.py','shunio','README.md']:
+                                bundle.add(HERE / name, arcname='deploy/shunio/' + name)
+                            config = b'server: {}\n'
+                            item = tarfile.TarInfo('config/config.yaml')
+                            item.size = len(config)
+                            bundle.addfile(item, io.BytesIO(config))
+                    if command[:3] == ['docker','image','save']:
+                        Path(command[command.index('-o') + 1]).write_bytes(b'offline-image-fixture')
+                image = {'Id':'sha256:fixture', 'Os':'linux', 'Architecture':'amd64'}
+                with patch.object(release, 'output', side_effect=['', 'a' * 40]), \
+                     patch.object(release, 'run', side_effect=fake_run), \
+                     patch.object(release, 'inspect_image', return_value=image), \
+                     patch.object(release, 'dependency_image', return_value=(image, 'example@sha256:' + 'b' * 64)):
+                    release.build(args)
+                builds = [command for command in calls if command[:3] == ['docker','buildx','build']]
+                self.assertEqual(len(builds), 4)
+                for command in builds:
+                    role = command[command.index('-t') + 1].split('/')[1].split(':')[0]
+                    sent = [command[n + 1] for n, value in enumerate(command) if value == '--build-arg']
+                    if not apt_mirror or role == 'frontend':
+                        self.assertFalse(any('MIRROR' in value for value in sent))
+                    elif role in ['app','sandbox']:
+                        self.assertIn('APK_MIRROR_ARG=mirrors.ustc.edu.cn:80', sent)
+                        self.assertFalse(any(value.startswith('APT_MIRROR=') for value in sent))
+                    else:
+                        self.assertIn('APT_MIRROR=http://mirrors.ustc.edu.cn:80', sent)
+                manifest = json.loads((destination / 'manifest.json').read_text())
+                self.assertEqual(manifest['build_options']['apt_mirror'], apt_mirror.lower() if apt_mirror else None)
+                self.assertEqual(manifest['source_commit'], 'a' * 40)
+                self.assertEqual(manifest['base_image_count'], 10)
+
+    def test_apt_mirror_uses_same_no_credentials_host_validation(self):
+        for invalid in ['http://mirrors.example', 'user:secret@mirrors.example', 'mirrors.example/debian']:
+            with self.subTest(host=invalid), self.assertRaisesRegex(RuntimeError, '--apt-mirror'):
+                release.validate_registry_host(invalid, '--apt-mirror')
 
     def test_arm_image_is_rejected(self):
         with patch.object(release, 'output', return_value=json.dumps([{'Os':'linux','Architecture':'arm64'}])):

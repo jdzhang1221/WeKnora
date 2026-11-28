@@ -108,9 +108,9 @@ def verify(directory):
     print('Release checksums verified')
 
 
-def validate_registry_host(host):
+def validate_registry_host(host, option="--dockerhub-mirror"):
     if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?', host):
-        fail('--dockerhub-mirror requires a registry HOST[:PORT] without scheme, path or credentials')
+        fail(f'{option} requires a registry HOST[:PORT] without scheme, path or credentials')
     if ':' in host and not 1 <= int(host.rsplit(':', 1)[1]) <= 65535:
         fail('Registry port must be between 1 and 65535')
     return host.lower()
@@ -162,6 +162,7 @@ def build(args):
     if sys.version_info < (3, 12):
         fail('Building/exporting requires Python 3.12+ for safe git archive extraction; customer runtime tools require 3.9+')
     mirror = validate_registry_host(args.dockerhub_mirror) if args.dockerhub_mirror else None
+    apt_mirror = validate_registry_host(args.apt_mirror, '--apt-mirror') if args.apt_mirror else None
     root = HERE.parents[1]
     if not (root / '.git').exists():
         fail('build must run from the source checkout')
@@ -221,6 +222,11 @@ def build(args):
                 command += ['--build-arg', f'VERSION_ARG={VERSION}', '--build-arg', f'COMMIT_ID_ARG={commit}']
                 if name in ('app', 'docreader'):
                     command += ['--build-arg', f'BUILD_TIME_ARG={timestamp}']
+            if apt_mirror:
+                if name in ('app', 'sandbox'):
+                    command += ['--build-arg', f'APK_MIRROR_ARG={apt_mirror}']
+                elif name == 'docreader':
+                    command += ['--build-arg', f'APT_MIRROR=http://{apt_mirror}']
             run([*command, cwd])
             records.append({'kind': 'custom', 'role': name, 'ref': ref, 'id': inspect_image(ref)['Id']})
         for variable, source in DEPENDENCIES.items():
@@ -259,7 +265,7 @@ def build(args):
         (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
         (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
             'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
-            'build_options': {'dockerhub_mirror': mirror, 'use_local_dependencies': args.use_local_dependencies},
+            'build_options': {'dockerhub_mirror': mirror, 'apt_mirror': apt_mirror, 'use_local_dependencies': args.use_local_dependencies},
             'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
         run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
         checksums(dest)
@@ -485,6 +491,7 @@ def main():
     p.add_argument('--skill-images', help='Explicit reviewed image:tag allowlist; no automatic discovery')
     p.add_argument('--with-cli', action='store_true', help='Extract Linux amd64 CLI from app image into package/bin; no extra image')
     p.add_argument('--dockerhub-mirror', help='Optional public Docker Hub build FROM mirror HOST[:PORT]; source files stay unchanged')
+    p.add_argument('--apt-mirror', help='Optional Debian build mirror HOST[:PORT], without protocol/path/credentials; no signature checks disabled')
     p.add_argument('--use-local-dependencies', action='store_true', help='Do not pull the six runtime dependencies; require all exact local tags, amd64 and RepoDigests')
     p.set_defaults(func=build)
     for name, function in [('verify', lambda a: verify(Path(a.directory))), ('inspect', inspect_release),
