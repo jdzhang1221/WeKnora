@@ -225,3 +225,16 @@ Debian 软件包源下载不稳定时，可额外加 `--apt-mirror mirrors.ustc.
 镜像对应的运行源码及 `config/config.yaml` 从 `source_commit` 的 git archive 获取；部署用 `compose.yml`、凭据模板、`release.py`、shell入口及本说明全部来自当前干净包装HEAD，允许修正启动编排而不重建业务镜像。manifest 用 `packaging_tool_commit` 与相同值的 `deployment_config_commit` 明确记录工具和部署配置来源；build 流程这两个值均与构建源码提交相同，每个镜像保留真实 `source_revision/source_tree_hash/reused`。`build_options` 为 null，`export_note` 明确说明是在导出现有精确ID，不伪造之前用了哪个下载源。`--with-cli` 仍从已验证app镜像的 `/usr/local/bin/shunio` 提取，不添加第11镜像；可选技能清单同 build 一样显式传入，不迁移本地开发数据库、业务文件或旧会话。
 
 国内镜像站的示例和曾返回200的索引不保证任何时刻、所有容器网络都可达。Aliyun PyPI目前提供与官方哈希一致的 uv 0.12.4 x86_64 wheel；实际构建仍需验证当次下载，并保留锁版本和哈希校验。镜像站暂时失败时可改参数重试，不应因此删除锁文件或取消校验。
+
+
+## 12. 跨 Docker 镜像存储格式的导入校验
+
+构建/导出端要求 Docker 客户端及 daemon 支持 `docker image save --platform linux/amd64`（API 1.48+）；不支持时明确失败，不无校验退回宿主默认平台。客户导入仍使用不带 `--platform` 的 `docker image load -i images.tar`，随后严格检查 OS=linux、architecture=amd64，避免旧客户端不支持该选项。
+
+containerd image store 的 inspect `.Id` 可以表示 OCI index，而 classic Docker 在导入后通常用原始 config JSON 的内容摘要作为 Image ID；两者可能不同，参考 [Moby #48401](https://github.com/moby/moby/issues/48401)。不能把这个差异当成源码重建或忽略镜像身份校验。
+
+工具先严格复查四个自建及所有依赖/技能镜像在导出机器上的实际 `.Id` 没有变化，按明确 amd64 平台 save。随后只读归档的 legacy `manifest.json`，按精确 RepoTag 唯一映射 Config 普通成员，校验 `blobs/sha256/<64hex>` 或 `<64hex>.json` 的实际 SHA256、linux/amd64，以及16MB大小上限；拒绝链接、路径穿越、重复歧义、缺失映射或错误摘要。每个镜像记录的 `portable_config_digest` 是验证过的原始配置字节摘要，包含 Env/Cmd/Labels/RootFS diff_ids、History 等内容；没有自行删改字段或重排Env。
+
+manifest 在归档核验后写入，最终再计算交付包校验和。客户 inspect 强验平台后，只接受原导出 `.Id` 或该验证过的 config digest；旧 manifest 没有 portable 字段时继续严格要求原 `.Id`。不会因标签、RepoDigest、版本名称相同而放行。若未来另一个 containerd store 重写 index 后的 `.Id` 既不是原ID也不是已验证config digest，工具会保守拒绝，需另行分析，不在当前兼容承诺内。
+
+`export --custom-image-id` 填写的是**当前导出Engine实际 inspect .Id**，即使它是index摘要也必须精确匹配；不要手动把归档config SHA当成当前Engine `.Id` 绕过验证。跨Engine兼容只用于客户导入后的核验，不削弱导出来源约束。

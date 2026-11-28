@@ -1,5 +1,7 @@
 """Offline safety tests; no real Docker daemon operations."""
 import argparse
+import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -16,6 +18,32 @@ HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location('shunio_release', HERE / 'release.py')
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+
+
+def synthetic_image_archive(path, refs, config=None, config_path=None, member_type=tarfile.REGTYPE,
+                            repeat_config=False, duplicate_tags=False):
+    config = config if config is not None else {
+        'os':'linux', 'architecture':'amd64', 'config':{'Cmd':['example']},
+        'rootfs':{'type':'layers','diff_ids':['sha256:' + 'a' * 64]}, 'history':[{'created_by':'fixture'}]}
+    content = json.dumps(config, sort_keys=True).encode()
+    digest = hashlib.sha256(content).hexdigest()
+    name = config_path or 'blobs/sha256/' + digest
+    tags = list(refs) + list(refs) if duplicate_tags else list(refs)
+    manifest = json.dumps([{'Config':name, 'RepoTags':tags, 'Layers':[]}]).encode()
+    with tarfile.open(path, 'w') as archive:
+        item = tarfile.TarInfo('manifest.json')
+        item.size = len(manifest)
+        archive.addfile(item, io.BytesIO(manifest))
+        for _ in range(2 if repeat_config else 1):
+            item = tarfile.TarInfo(name)
+            item.type = member_type
+            if member_type == tarfile.SYMTYPE:
+                item.linkname = '/outside'
+                archive.addfile(item)
+            else:
+                item.size = len(content)
+                archive.addfile(item, io.BytesIO(content))
+    return 'sha256:' + digest
 
 
 class ReleaseSafetyTests(unittest.TestCase):
@@ -130,7 +158,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                             item.size = len(config)
                             bundle.addfile(item, io.BytesIO(config))
                     if command[:3] == ['docker','image','save']:
-                        Path(command[command.index('-o') + 1]).write_bytes(b'offline-image-fixture')
+                        synthetic_image_archive(Path(command[command.index('-o') + 1]), command[command.index('-o') + 2:])
                 image = {'Id':'sha256:fixture', 'Os':'linux', 'Architecture':'amd64'}
                 with patch.object(release, 'output', side_effect=['', 'a' * 40, 'c' * 40, 'd' * 40]), \
                      patch.object(release, 'run', side_effect=fake_run), \
@@ -226,7 +254,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                     item.size = len(config)
                     bundle.addfile(item, io.BytesIO(config))
             if command[:3] == ['docker','image','save']:
-                Path(command[command.index('-o') + 1]).write_bytes(b'offline-image-fixture')
+                synthetic_image_archive(Path(command[command.index('-o') + 1]), command[command.index('-o') + 2:])
         image = self._trusted_frontend()
         with patch.object(release, 'output', side_effect=['','a'*40,'c'*40,'d'*40,'b'*40,'d'*40]), \
              patch.object(release, 'run', side_effect=fake_run), \
@@ -342,6 +370,8 @@ class ReleaseSafetyTests(unittest.TestCase):
         calls = []
         def image(ref):
             role = ref.split('/')[1].split(':')[0]
+            if role.startswith('dependency-'):
+                return {'Id':'sha256:dependency', 'Os':'linux', 'Architecture':'amd64'}
             return {'Id': identities[role], 'Os':'linux', 'Architecture':'amd64',
                 'Config':{'Labels':{'org.opencontainers.image.revision':('b' if role == 'frontend' else 'a') * 40,
                                    'org.opencontainers.image.version':release.VERSION}}}
@@ -358,7 +388,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                     item.size = len(config)
                     bundle.addfile(item, io.BytesIO(config))
             if command[:3] == ['docker','image','save']:
-                Path(command[command.index('-o') + 1]).write_bytes(b'exported-images')
+                synthetic_image_archive(Path(command[command.index('-o') + 1]), command[command.index('-o') + 2:])
             if command[:2] == ['docker','cp']:
                 header = bytearray(20)
                 header[:6] = b'\x7fELF\x02\x01'
@@ -385,6 +415,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                 self.assertTrue(item['reused'])
                 self.assertEqual(item['source_revision'], ('b' if item['role'] == 'frontend' else 'a') * 40)
         self.assertEqual(manifest['base_image_count'], 10)
+        self.assertTrue(all('portable_config_digest' in record for record in manifest['images']))
         self.assertEqual(manifest['skill_image_count'], 0)
         self.assertEqual(manifest['cli_artifact']['platform'], 'linux/amd64')
         self.assertFalse((destination / '.env').exists())
@@ -405,7 +436,7 @@ class ReleaseSafetyTests(unittest.TestCase):
         destination = self.directory / 'deployment-source-test'
         def fake_save(command, **kwargs):
             self.assertEqual(command[:3], ['docker', 'image', 'save'])
-            Path(command[command.index('-o') + 1]).write_bytes(b'existing-images')
+            synthetic_image_archive(Path(command[command.index('-o') + 1]), command[command.index('-o') + 2:])
         with patch.object(release, 'run', side_effect=fake_save):
             release.write_release_package(context, destination, [], {}, [], 'a' * 40,
                 'test-timestamp', build_options=None, packaging_tool_commit='f' * 40,
@@ -418,6 +449,101 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertEqual(manifest['packaging_tool_commit'], 'f' * 40)
         self.assertEqual(manifest['deployment_config_commit'], 'f' * 40)
         self.assertIsNone(manifest['build_options'])
+
+    def test_portable_config_binds_both_oci_blob_and_legacy_config_paths(self):
+        ref = 'shunio/app:version'
+        for legacy in [False, True]:
+            with self.subTest(legacy=legacy):
+                archive = self.directory / ('legacy.tar' if legacy else 'oci.tar')
+                expected = synthetic_image_archive(archive, [ref])
+                if legacy:
+                    synthetic_image_archive(archive, [ref], config_path=expected.removeprefix('sha256:') + '.json')
+                records = [{'ref':ref, 'id':'sha256:' + '1' * 64}]
+                release.add_portable_config_digests(archive, records)
+                self.assertEqual(records[0]['portable_config_digest'], expected)
+
+    def test_portable_archive_rejects_tamper_platform_paths_links_and_ambiguity(self):
+        ref = 'shunio/app:version'
+        variants = [
+            {'config_path':'blobs/sha256/' + '0' * 64},
+            {'config':{'os':'linux','architecture':'arm64'}},
+            {'config_path':'../' + '0' * 64 + '.json'},
+            {'member_type':tarfile.SYMTYPE},
+            {'repeat_config':True},
+            {'duplicate_tags':True},
+        ]
+        for index, options in enumerate(variants):
+            with self.subTest(options=options):
+                archive = self.directory / f'bad-{index}.tar'
+                synthetic_image_archive(archive, [ref], **options)
+                records = [{'ref':ref, 'id':'source-id'}]
+                with self.assertRaises(RuntimeError):
+                    release.add_portable_config_digests(archive, records)
+                self.assertNotIn('portable_config_digest', records[0])
+        archive = self.directory / 'bounded.tar'
+        synthetic_image_archive(archive, [ref])
+        with patch.object(release, 'MAX_IMAGE_CONFIG_BYTES', 16):
+            with self.assertRaisesRegex(RuntimeError, 'bounded regular'):
+                release.add_portable_config_digests(archive, [{'ref':ref}])
+
+    def test_manifest_allows_original_index_or_verified_classic_config_id_only(self):
+        ref = 'shunio/app:version'
+        portable = synthetic_image_archive(self.directory / 'portable.tar', [ref])
+        record = {'ref':ref,'id':'sha256:' + '1' * 64, 'portable_config_digest':portable}
+        manifest = {'project':release.PROJECT,'platform':'linux/amd64','images':[record]}
+        (self.directory / 'manifest.json').write_text(json.dumps(manifest))
+        for identity in [record['id'], portable]:
+            with self.subTest(identity=identity), patch.object(release, 'inspect_image', return_value={'Id':identity}):
+                release.manifest_images(self.directory)
+        with patch.object(release, 'inspect_image', return_value={'Id':'sha256:' + '3' * 64}):
+            with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                release.manifest_images(self.directory)
+        del record['portable_config_digest']
+        (self.directory / 'manifest.json').write_text(json.dumps(manifest))
+        with patch.object(release, 'inspect_image', return_value={'Id':record['id']}):
+            release.manifest_images(self.directory)
+        with patch.object(release, 'inspect_image', return_value={'Id':portable}):
+            with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                release.manifest_images(self.directory)
+
+    def test_runtime_content_changes_cannot_pass_portable_classic_identity(self):
+        base = {'os':'linux','architecture':'amd64', 'config':{'Cmd':['run'], 'Env':['A=1','B=2'],
+                    'Labels':{'revision':'trusted'}},
+                'rootfs':{'type':'layers','diff_ids':['sha256:' + 'a' * 64]}}
+        original = 'sha256:' + hashlib.sha256(json.dumps(base, sort_keys=True).encode()).hexdigest()
+        manifest = {'project':release.PROJECT,'platform':'linux/amd64',
+            'images':[{'ref':'shunio/app:version','id':'sha256:' + '1' * 64,'portable_config_digest':original}]}
+        (self.directory / 'manifest.json').write_text(json.dumps(manifest))
+        for change in ['rootfs','cmd','env-order','labels']:
+            altered = copy.deepcopy(base)
+            if change == 'rootfs': altered['rootfs']['diff_ids'].append('sha256:' + 'b' * 64)
+            if change == 'cmd': altered['config']['Cmd'] = ['different']
+            if change == 'env-order': altered['config']['Env'].reverse()
+            if change == 'labels': altered['config']['Labels']['revision'] = 'different'
+            identity = 'sha256:' + hashlib.sha256(json.dumps(altered, sort_keys=True).encode()).hexdigest()
+            with self.subTest(change=change), patch.object(release, 'inspect_image', return_value={'Id':identity}):
+                with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                    release.manifest_images(self.directory)
+
+    def test_save_requires_explicit_amd64_platform_and_never_falls_back(self):
+        dest = self.directory / 'unsupported-save'
+        error = release.subprocess.CalledProcessError(1, ['docker','image','save'])
+        with patch.object(release, 'run', side_effect=error) as command:
+            with self.assertRaisesRegex(RuntimeError, 'API 1.48'):
+                release.write_release_package(self.directory, dest, [], {}, [], 'a' * 40,
+                    'timestamp', build_options=None, tool_directory=HERE)
+            command.assert_called_once()
+            self.assertEqual(command.call_args.args[0][:5], ['docker','image','save','--platform','linux/amd64'])
+            self.assertFalse((dest / 'manifest.json').exists())
+
+    def test_packaging_rechecks_exact_source_store_id_before_any_save(self):
+        dest = self.directory / 'must-not-exist'
+        with patch.object(release, 'inspect_image', return_value={'Id':'changed'}), patch.object(release, 'run') as mutation:
+            with self.assertRaisesRegex(RuntimeError, 'changed before packaging'):
+                release.write_release_package(self.directory, dest, [{'ref':'shunio/app:version','id':'original'}],
+                    {}, [], 'a' * 40, 'timestamp', build_options=None)
+            mutation.assert_not_called()
+            self.assertFalse(dest.exists())
 
     def test_apt_mirror_uses_same_no_credentials_host_validation(self):
         for invalid in ['http://mirrors.example', 'user:secret@mirrors.example', 'mirrors.example/debian']:

@@ -82,6 +82,7 @@ def inspect_image(ref):
         fail(f'{ref}: expected linux/amd64, got {image["Os"]}/{image["Architecture"]}')
     return image
 
+
 def digest(path):
     hasher = hashlib.sha256()
     with path.open('rb') as stream:
@@ -230,6 +231,80 @@ def append_release_dependencies(records, extra, use_local_dependencies, local_de
     return locks
 
 
+
+MAX_IMAGE_CONFIG_BYTES = 16 * 1024 * 1024
+
+def add_portable_config_digests(archive_path, records):
+    """Bind exact saved RepoTags to Docker's raw config-content digest.
+
+    containerd image stores may report the OCI index as .Id; classic Docker
+    reports this config SHA256 after load. Neither labels nor RepoDigests are
+    used as substitute identity evidence. Do not extract tar members to disk.
+    """
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                fail('Ambiguous duplicate JSON key in image archive')
+            result[key] = value
+        return result
+    with tarfile.open(archive_path, 'r:') as archive:
+        members = {}
+        for member in archive.getmembers():
+            members.setdefault(member.name, []).append(member)
+        def read_regular(name, limit):
+            candidates = members.get(name, [])
+            if len(candidates) != 1:
+                fail(f'Missing/ambiguous image archive member: {name}')
+            member = candidates[0]
+            if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or member.size < 0 or member.size > limit:
+                fail(f'Image archive member is not a bounded regular file: {name}')
+            with archive.extractfile(member) as stream:
+                content = stream.read(limit + 1)
+            if len(content) != member.size or len(content) > limit:
+                fail(f'Invalid image archive member size: {name}')
+            return content
+        manifest = json.loads(read_regular('manifest.json', 16 * 1024 * 1024), object_pairs_hook=unique_object)
+        if not isinstance(manifest, list):
+            fail('Docker save archive has no valid legacy manifest list')
+        wanted = {record['ref'] for record in records}
+        mapping = {}
+        for entry in manifest:
+            if not isinstance(entry, dict):
+                fail('Invalid image archive manifest entry')
+            tags = entry.get('RepoTags')
+            if tags is None:
+                tags = []  # Untagged/attestation entries are not runtime images.
+            if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+                fail('Invalid RepoTags in image archive manifest')
+            for tag in tags:
+                if tag in wanted:
+                    if tag in mapping:
+                        fail(f'Duplicate/ambiguous RepoTag in image archive: {tag}')
+                    mapping[tag] = entry.get('Config')
+        portable, cache = {}, {}
+        for ref in wanted:
+            name = mapping.get(ref)
+            if not isinstance(name, str):
+                fail(f'No unique saved config for image: {ref}')
+            match = re.fullmatch(r'(?:blobs/sha256/([a-f0-9]{64})|([a-f0-9]{64})\.json)', name)
+            if not match:
+                fail(f'Unsafe/noncanonical image config path: {name}')
+            if name not in cache:
+                content = read_regular(name, MAX_IMAGE_CONFIG_BYTES)
+                actual = hashlib.sha256(content).hexdigest()
+                if actual != (match.group(1) or match.group(2)):
+                    fail(f'Image config content SHA256 differs from archive path: {name}')
+                config = json.loads(content, object_pairs_hook=unique_object)
+                if not isinstance(config, dict) or config.get('os') != 'linux' or config.get('architecture') != 'amd64':
+                    fail(f'Saved image config is not linux/amd64: {name}')
+                cache[name] = 'sha256:' + actual
+            portable[ref] = cache[name]
+    # Only annotate records after the complete mapping has been verified.
+    for record in records:
+        record['portable_config_digest'] = portable[record['ref']]
+
+
 def write_release_package(context, dest, records, locks, extra, commit, timestamp,
                           build_options, with_cli=False, packaging_tool_commit=None,
                           tool_directory=None, export_note=None):
@@ -238,6 +313,11 @@ def write_release_package(context, dest, records, locks, extra, commit, timestam
     The optional current, clean tool directory permits a newer packager to ship
     with an older verified runtime source without falsifying its revision.
     """
+    # Recheck exact source-store identity before archive export.
+    for record in records:
+        image = inspect_image(record['ref'])
+        if image['Id'] != record['id']:
+            fail(f'Image ID changed before packaging: {record["ref"]}')
     cli_artifact = None
     tool_directory = tool_directory or context / 'deploy/shunio'
     dest.mkdir(parents=True)
@@ -263,13 +343,18 @@ def write_release_package(context, dest, records, locks, extra, commit, timestam
         '# Reviewed explicit image references; IDs/architecture are in manifest.json.\n' +
         ''.join(ref + '\n' for ref in extra))
     (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
-    (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
+    manifest = {'version': VERSION, 'project': PROJECT,
         'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
         'packaging_tool_commit': packaging_tool_commit or commit,
         'deployment_config_commit': packaging_tool_commit or commit, 'build_options': build_options,
         'export_note': export_note,
-        'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
-    run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
+        'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}
+    try:
+        run(['docker', 'image', 'save', '--platform', 'linux/amd64', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
+    except subprocess.CalledProcessError:
+        fail('Docker image save --platform linux/amd64 failed; build/export requires a compatible client and daemon API 1.48+. No unchecked platform fallback is performed.')
+    add_portable_config_digests(dest / 'images.tar', records)
+    (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     checksums(dest)
 
 def reviewed_skill_images(path):
@@ -533,8 +618,13 @@ def manifest_images(directory):
         fail('Wrong project/platform in release manifest')
     for record in manifest['images']:
         image = inspect_image(record['ref'])
-        if image['Id'] != record['id']:
-            fail(f'Local image ID mismatch: {record["ref"]}')
+        portable = record.get('portable_config_digest')
+        if 'portable_config_digest' in record and (not isinstance(portable, str)
+                or not re.fullmatch(r'sha256:[a-f0-9]{64}', portable)):
+            fail(f'Invalid portable config digest in manifest: {record["ref"]}')
+        if image['Id'] != record['id'] and image['Id'] != portable:
+            # Without portable evidence, old manifests retain strict .Id checks.
+            fail(f'Local image ID does not match source ID or verified portable config digest: {record["ref"]}')
     return manifest
 
 
@@ -727,7 +817,7 @@ def main():
     args = parser.parse_args()
     try:
         args.func(args)
-    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
+    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, KeyError, tarfile.TarError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 1
     return 0
