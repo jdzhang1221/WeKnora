@@ -19,6 +19,14 @@ for name in selected:
         block = re.sub(r'^    ports:\n(?:^      .*\n)*', '', block, count=1, flags=re.M)
         block = block.replace('      - ./config/config.yaml:/app/config/config.yaml', '      - ./config/runtime.yaml:/app/config/config.yaml:ro\n      - /var/run/docker.sock:/var/run/docker.sock')
         block = block.replace('WEKNORA_SANDBOX_DOCKER_ENABLED:-false', 'WEKNORA_SANDBOX_DOCKER_ENABLED:-true').replace('LANGFUSE_HOST:-https://cloud.langfuse.com', 'LANGFUSE_HOST:-http://langfuse-web:3000')
+    if name == 'postgres':
+        # The image entrypoint's temporary init server accepts Unix sockets
+        # before the final TCP server starts. Dependants connect over TCP, so
+        # do not mark that temporary socket-only server as healthy.
+        old_probe = 'pg_isready -U ${DB_USER} -d ${DB_NAME}'
+        if old_probe not in block:
+            raise SystemExit('Review the upstream postgres readiness probe before regenerating customer Compose')
+        block = block.replace(old_probe, 'pg_isready -h 127.0.0.1 -U ${DB_USER} -d ${DB_NAME}', 1)
     if name == 'redis':
         block = block.replace('    networks:', '    volumes:\n      - redis-data:/data\n    networks:')
     if name == 'langfuse-minio':

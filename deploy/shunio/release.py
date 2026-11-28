@@ -212,6 +212,82 @@ def verified_frontend_reuse(root, requested_revision, requested_image_id, curren
             'source_revision': revision, 'source_tree_hash': source_tree, 'reused': True}
 
 
+def append_release_dependencies(records, extra, use_local_dependencies, local_dependencies=None):
+    locks = {}
+    local_dependencies = local_dependencies or {}
+    for variable, source in DEPENDENCIES.items():
+        inspected, resolved_digest = local_dependencies[source] if use_local_dependencies else dependency_image(source)
+        alias = f'shunio/dependency-{variable.lower().removesuffix("_image").replace("_", "-")}:{VERSION}'
+        run(['docker', 'tag', inspected['Id'], alias])
+        locks[variable] = alias
+        records.append({'kind': 'dependency', 'role': variable, 'ref': alias,
+                        'source': source, 'digest': resolved_digest, 'id': inspected['Id'], 'used_local_cache': use_local_dependencies})
+    base_refs = {r['ref'] for r in records}
+    for ref in extra:
+        if ref in base_refs:
+            fail(f'Skill image duplicates a base image: {ref}')
+        records.append({'kind': 'skill', 'ref': ref, 'id': inspect_image(ref)['Id']})
+    return locks
+
+
+def write_release_package(context, dest, records, locks, extra, commit, timestamp,
+                          build_options, with_cli=False, packaging_tool_commit=None,
+                          tool_directory=None, export_note=None):
+    """Export exact inspected images; app config comes from the source archive.
+
+    The optional current, clean tool directory permits a newer packager to ship
+    with an older verified runtime source without falsifying its revision.
+    """
+    cli_artifact = None
+    tool_directory = tool_directory or context / 'deploy/shunio'
+    dest.mkdir(parents=True)
+    (dest / 'config').mkdir()
+    for name in ['compose.yml', 'customer.env.example', 'release.py', 'shunio', 'README.md']:
+        shutil.copy2(tool_directory / name, dest / name)
+    shutil.copy2(context / 'config/config.yaml', dest / 'config/config.yaml')
+    if with_cli:
+        (dest / 'bin').mkdir()
+        container = output(['docker', 'create', '--platform', 'linux/amd64', '--entrypoint', '/bin/true', f'shunio/app:{VERSION}'])
+        try:
+            binary = dest / 'bin/shunio-linux-amd64'
+            run(['docker', 'cp', f'{container}:/usr/local/bin/shunio', binary])
+            with binary.open('rb') as stream:
+                header = stream.read(20)
+            if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != 62:
+                fail('Packaged CLI must be a Linux x86-64 ELF executable')
+            binary.chmod(0o755)
+            cli_artifact = {'path': 'bin/shunio-linux-amd64', 'platform': 'linux/amd64', 'sha256': digest(binary)}
+        finally:
+            run(['docker', 'rm', container])
+    (dest / 'extra-skill-images.txt').write_text(
+        '# Reviewed explicit image references; IDs/architecture are in manifest.json.\n' +
+        ''.join(ref + '\n' for ref in extra))
+    (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
+    (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
+        'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
+        'packaging_tool_commit': packaging_tool_commit or commit,
+        'deployment_config_commit': packaging_tool_commit or commit, 'build_options': build_options,
+        'export_note': export_note,
+        'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
+    run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
+    checksums(dest)
+
+def reviewed_skill_images(path):
+    extra = []
+    if path:
+        for line in Path(path).read_text().splitlines():
+            ref = line.strip()
+            if not ref or ref.startswith('#'):
+                continue
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._/:@-]*', ref) or (':' not in ref.rsplit('/', 1)[-1]) or '@' in ref:
+                fail(f'Expected explicit image:tag: {ref}')
+            if ref.endswith(':latest') or ref.startswith('sha256:'):
+                fail(f'Skill images need explicit versioned tags: {ref}')
+            inspect_image(ref)
+            if ref not in extra:
+                extra.append(ref)
+    return extra
+
 def build(args):
     if sys.version_info < (3, 12):
         fail('Building/exporting requires Python 3.12+ for safe git archive extraction; customer runtime tools require 3.9+')
@@ -241,19 +317,7 @@ def build(args):
     # Refuse output under source: it could enter a future build context by mistake.
     if dest.is_relative_to(root):
         fail('Choose an output directory outside the source checkout')
-    extra = []
-    if args.skill_images:
-        for line in Path(args.skill_images).read_text().splitlines():
-            ref = line.strip()
-            if not ref or ref.startswith('#'):
-                continue
-            if not re.fullmatch(r'[a-z0-9][a-z0-9._/:@-]*', ref) or (':' not in ref.rsplit('/', 1)[-1]) or '@' in ref:
-                fail(f'Expected explicit image:tag: {ref}')
-            if ref.endswith(':latest') or ref.startswith('sha256:'):
-                fail(f'Skill images need explicit versioned tags: {ref}')
-            inspect_image(ref)
-            if ref not in extra:
-                extra.append(ref)
+    extra = reviewed_skill_images(args.skill_images)
     # Validate all six cached dependencies before expensive builds when explicitly requested.
     local_dependencies = {source: dependency_image(source, True) for source in DEPENDENCIES.values()} if args.use_local_dependencies else {}
     records, locks = [], {}
@@ -309,49 +373,99 @@ def build(args):
             run([*command, cwd])
             records.append({'kind': 'custom', 'role': name, 'ref': ref, 'id': inspect_image(ref)['Id'],
                 'source_revision': commit, 'source_tree_hash': frontend_tree if name == 'frontend' else source_tree, 'reused': False})
-        for variable, source in DEPENDENCIES.items():
-            inspected, resolved_digest = local_dependencies[source] if args.use_local_dependencies else dependency_image(source)
-            alias = f'shunio/dependency-{variable.lower().removesuffix("_image").replace("_", "-")}:{VERSION}'
-            run(['docker', 'tag', inspected['Id'], alias])
-            locks[variable] = alias
-            records.append({'kind': 'dependency', 'role': variable, 'ref': alias,
-                            'source': source, 'digest': resolved_digest, 'id': inspected['Id'], 'used_local_cache': args.use_local_dependencies})
-        base_refs = {r['ref'] for r in records}
-        for ref in extra:
-            if ref in base_refs:
-                fail(f'Skill image duplicates a base image: {ref}')
-            records.append({'kind': 'skill', 'ref': ref, 'id': inspect_image(ref)['Id']})
-        dest.mkdir(parents=True)
-        (dest / 'config').mkdir()
-        for name in ['compose.yml', 'customer.env.example', 'release.py', 'shunio', 'README.md']:
-            shutil.copy2(context / 'deploy/shunio' / name, dest / name)
-        shutil.copy2(context / 'config/config.yaml', dest / 'config/config.yaml')
-        if args.with_cli:
-            (dest / 'bin').mkdir()
-            container = output(['docker', 'create', '--platform', 'linux/amd64', '--entrypoint', '/bin/true', f'shunio/app:{VERSION}'])
-            try:
-                binary = dest / 'bin/shunio-linux-amd64'
-                run(['docker', 'cp', f'{container}:/usr/local/bin/shunio', binary])
-                header = binary.open('rb').read(20)
-                if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != 62:
-                    fail('Packaged CLI must be a Linux x86-64 ELF executable')
-                binary.chmod(0o755)
-                cli_artifact = {'path': 'bin/shunio-linux-amd64', 'platform': 'linux/amd64', 'sha256': digest(binary)}
-            finally:
-                run(['docker', 'rm', container])
-        (dest / 'extra-skill-images.txt').write_text(
-            '# Reviewed explicit image references; IDs/architecture are in manifest.json.\n' +
-            ''.join(ref + '\n' for ref in extra))
-        (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
-        (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
-            'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
-            'build_options': {'dockerhub_mirror': mirror, 'apt_mirror': apt_mirror, 'use_local_dependencies': args.use_local_dependencies,
-                **url_options, 'reuse_frontend_from_revision': reused_frontend['source_revision'] if reused_frontend else None,
-                'reuse_frontend_image_id': reused_frontend['id'] if reused_frontend else None},
-            'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
-        run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
-        checksums(dest)
+        locks = append_release_dependencies(records, extra, args.use_local_dependencies, local_dependencies)
+        write_release_package(context, dest, records, locks, extra, commit, timestamp,
+            {'dockerhub_mirror': mirror, 'apt_mirror': apt_mirror, 'use_local_dependencies': args.use_local_dependencies,
+             **url_options, 'reuse_frontend_from_revision': reused_frontend['source_revision'] if reused_frontend else None,
+             'reuse_frontend_image_id': reused_frontend['id'] if reused_frontend else None}, with_cli=args.with_cli)
+
     print(f'Release ready: {dest}; 10 base images + {len(extra)} reviewed skill images')
+
+
+CUSTOM_ROLES = ('frontend', 'app', 'docreader', 'sandbox')
+
+def explicit_custom_image_ids(values):
+    selected = {}
+    for value in values or []:
+        role, separator, identity = value.partition('=')
+        if (not separator or role not in CUSTOM_ROLES or role in selected
+                or not re.fullmatch(r'sha256:[a-f0-9]{64}', identity)):
+            fail('--custom-image-id must specify each role once as ROLE=sha256:<64 hex>')
+        selected[role] = identity
+    missing = set(CUSTOM_ROLES) - set(selected)
+    if missing:
+        fail('Missing explicit custom image IDs for: ' + ', '.join(sorted(missing)))
+    return selected
+
+def existing_custom_records(root, source_commit, source_tree, frontend_tree, identities,
+                            reuse_revision=None, reuse_image_id=None):
+    if bool(reuse_revision) != bool(reuse_image_id):
+        fail('Both frontend reuse flags must be provided together')
+    if reuse_image_id and reuse_image_id != identities['frontend']:
+        fail('Frontend reuse Image ID must equal its explicit --custom-image-id')
+    records = []
+    for role in CUSTOM_ROLES:
+        ref = f'shunio/{role}:{VERSION}'
+        image = inspect_image(ref)
+        if image['Id'] != identities[role]:
+            fail(f'{role}: fixed customer tag no longer matches the explicitly trusted Image ID')
+        labels = image.get('Config', {}).get('Labels') or {}
+        if labels.get('org.opencontainers.image.version') != VERSION:
+            fail(f'{role}: image version label does not match the customer release')
+        revision = labels.get('org.opencontainers.image.revision')
+        if role == 'frontend':
+            if revision != source_commit and not reuse_revision:
+                fail('Frontend has a different source revision; explicit validated frontend reuse flags are required')
+            records.append(verified_frontend_reuse(root, reuse_revision or source_commit,
+                reuse_image_id or identities[role], frontend_tree, frontend_arguments(source_commit)))
+        else:
+            if revision != source_commit:
+                fail(f'{role}: image source revision must match --source-revision, not the packaging tool HEAD')
+            records.append({'kind': 'custom', 'role': role, 'ref': ref, 'id': image['Id'],
+                'source_revision': source_commit, 'source_tree_hash': source_tree, 'reused': True})
+    return records
+
+def export_existing(args):
+    """Package already-built exact images without any network pull or build."""
+    if sys.version_info < (3, 12):
+        fail('Exporting requires Python 3.12+ for safe source archive extraction')
+    identities = explicit_custom_image_ids(args.custom_image_id)
+    if not re.fullmatch(r'[a-fA-F0-9]{40}', args.source_revision):
+        fail('--source-revision must be the full 40-character local commit SHA')
+    if not args.use_local_dependencies:
+        fail('Export requires explicit --use-local-dependencies; it never downloads runtime dependencies')
+    root = HERE.parents[1]
+    if not (root / '.git').exists():
+        fail('export must run from the source checkout')
+    if output(['git', '-C', root, 'status', '--porcelain', '--untracked-files=all']):
+        fail('Export requires a committed, clean packaging tool HEAD')
+    tool_commit = output(['git', '-C', root, 'rev-parse', 'HEAD'])
+    source = output(['git', '-C', root, 'rev-parse', '--verify', args.source_revision + '^{commit}'])
+    if source != args.source_revision.lower():
+        fail('--source-revision does not resolve to the exact requested commit')
+    dest = Path(args.output).expanduser().resolve()
+    if dest.exists() or dest.is_relative_to(root):
+        fail('Export output must be a new directory outside the source checkout')
+    source_tree = output(['git', '-C', root, 'rev-parse', source + '^{tree}'])
+    frontend_tree = output(['git', '-C', root, 'rev-parse', source + ':frontend'])
+    records = existing_custom_records(root, source, source_tree, frontend_tree, identities,
+        args.reuse_frontend_from_revision, args.reuse_frontend_image_id)
+    extra = reviewed_skill_images(args.skill_images)
+    local_dependencies = {ref: dependency_image(ref, True) for ref in DEPENDENCIES.values()}
+    with tempfile.TemporaryDirectory(prefix='shunio-export-') as tmp:
+        archive = Path(tmp) / 'source.tar'
+        run(['git', '-C', root, 'archive', '--format=tar', '-o', archive, source])
+        context = Path(tmp) / 'source'
+        context.mkdir()
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(context, filter='data')
+        locks = append_release_dependencies(records, extra, True, local_dependencies)
+        write_release_package(context, dest, records, locks, extra, source,
+            datetime.now(timezone.utc).isoformat(), build_options=None, with_cli=args.with_cli,
+            packaging_tool_commit=tool_commit, tool_directory=HERE,
+            export_note='Exported prebuilt explicitly verified image IDs; no build/download parameters are claimed. Image runtime source and config/config.yaml come from source_commit; deployment Compose/env templates/release tools/README come from packaging_tool_commit, also recorded as deployment_config_commit.')
+    print(f'Existing images exported: {dest}; source={source}; packaging tool={tool_commit}')
+
 
 def init_env(args):
     directory = Path(args.directory).resolve()
@@ -427,7 +541,7 @@ def manifest_images(directory):
 def inspect_release(args):
     manifest = manifest_images(Path(args.directory).resolve())
     print(json.dumps({key: manifest.get(key) for key in
-          ['version', 'project', 'platform', 'source_commit', 'build_options', 'base_image_count',
+          ['version', 'project', 'platform', 'source_commit', 'packaging_tool_commit', 'deployment_config_commit', 'build_options', 'export_note', 'base_image_count',
            'skill_image_count', 'cli_artifact', 'images']}, indent=2))
 
 
@@ -582,6 +696,16 @@ def main():
     p.add_argument('--reuse-frontend-image-id', help='Complete trusted sha256 Image ID; must accompany reuse revision')
     p.add_argument('--use-local-dependencies', action='store_true', help='Do not pull the six runtime dependencies; require all exact local tags, amd64 and RepoDigests')
     p.set_defaults(func=build)
+    p = sub.add_parser('export', help='Export exact already-built images; never builds or pulls')
+    p.add_argument('--source-revision', required=True, help='Full verified local runtime source commit SHA')
+    p.add_argument('--output', required=True, help='New release directory outside the checkout')
+    p.add_argument('--custom-image-id', action='append', required=True, help='Repeat for frontend/app/docreader/sandbox as ROLE=sha256:<full Image ID>')
+    p.add_argument('--use-local-dependencies', action='store_true', help='Required: verify all six existing amd64 dependencies and RepoDigests')
+    p.add_argument('--reuse-frontend-from-revision')
+    p.add_argument('--reuse-frontend-image-id')
+    p.add_argument('--skill-images')
+    p.add_argument('--with-cli', action='store_true')
+    p.set_defaults(func=export_existing)
     for name, function in [('verify', lambda a: verify(Path(a.directory))), ('inspect', inspect_release),
                            ('preflight', preflight), ('install', install), ('start', start), ('status', status), ('sandbox-inventory', sandbox_inventory), ('backup', backup), ('restore', restore), ('init-env', init_env)]:
         p = sub.add_parser(name)

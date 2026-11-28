@@ -154,6 +154,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                 manifest = json.loads((destination / 'manifest.json').read_text())
                 self.assertEqual(manifest['build_options']['apt_mirror'], apt_mirror.lower() if apt_mirror else None)
                 self.assertEqual(manifest['source_commit'], 'a' * 40)
+                self.assertEqual(manifest['deployment_config_commit'], 'a' * 40)
                 self.assertEqual(manifest['base_image_count'], 10)
 
     def test_https_build_sources_reject_credentials_and_proxy_injection(self):
@@ -261,6 +262,162 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertEqual(manifest['build_options']['python_index_url'], args.python_index_url)
         self.assertEqual(manifest['build_options']['goproxy'], args.goproxy)
         self.assertEqual(manifest['build_options']['rust_mirror'], args.rust_mirror)
+
+    def _export_ids(self):
+        return {role: 'sha256:' + str(index) * 64 for index, role in enumerate(release.CUSTOM_ROLES, 1)}
+
+    def test_export_ids_require_all_roles_exact_and_unique(self):
+        identities = self._export_ids()
+        values = [role + '=' + identity for role, identity in identities.items()]
+        self.assertEqual(release.explicit_custom_image_ids(values), identities)
+        for invalid in [values[:-1], values + [values[0]], ['app=mutable:tag'], ['other=sha256:' + 'e' * 64]]:
+            with self.subTest(values=invalid), self.assertRaises(RuntimeError):
+                release.explicit_custom_image_ids(invalid)
+
+    def test_export_rejects_fixed_tag_id_revision_and_version_mismatches(self):
+        identities = self._export_ids()
+        for issue in ['id', 'revision', 'version']:
+            def image(ref):
+                role = ref.split('/')[1].split(':')[0]
+                item = {'Id': identities[role], 'Os':'linux','Architecture':'amd64',
+                    'Config':{'Labels':{'org.opencontainers.image.revision':'a' * 40,
+                                       'org.opencontainers.image.version':release.VERSION}}}
+                if role == 'app':
+                    if issue == 'id': item['Id'] = 'sha256:' + 'f' * 64
+                    if issue == 'revision': item['Config']['Labels']['org.opencontainers.image.revision'] = 'f' * 40
+                    if issue == 'version': item['Config']['Labels']['org.opencontainers.image.version'] = 'wrong-version'
+                return item
+            front = {'kind':'custom','role':'frontend','ref':'frontend','id':identities['frontend']}
+            with self.subTest(issue=issue), patch.object(release, 'inspect_image', side_effect=image), \
+                 patch.object(release, 'verified_frontend_reuse', return_value=front), patch.object(release, 'run') as mutation:
+                with self.assertRaises(RuntimeError):
+                    release.existing_custom_records(HERE, 'a' * 40, 'c' * 40, 'd' * 40, identities)
+                mutation.assert_not_called()
+
+    def test_export_rejects_wrong_platform_and_unapproved_frontend_source(self):
+        identities = self._export_ids()
+        with patch.object(release, 'output', return_value=json.dumps([{'Os':'linux','Architecture':'arm64'}])), \
+             patch.object(release, 'run') as mutation:
+            with self.assertRaisesRegex(RuntimeError, 'linux/amd64'):
+                release.existing_custom_records(HERE, 'a' * 40, 'c' * 40, 'd' * 40, identities)
+            mutation.assert_not_called()
+        image = self._trusted_frontend()
+        image['Id'] = identities['frontend']
+        with patch.object(release, 'inspect_image', return_value=image):
+            with self.assertRaisesRegex(RuntimeError, 'explicit validated frontend reuse'):
+                release.existing_custom_records(HERE, 'a' * 40, 'c' * 40, 'd' * 40, identities)
+            with patch.object(release, 'output', side_effect=['b' * 40, 'e' * 40]):
+                with self.assertRaisesRegex(RuntimeError, 'source tree changed'):
+                    release.existing_custom_records(HERE, 'a' * 40, 'c' * 40, 'd' * 40, identities,
+                        'b' * 12, identities['frontend'])
+
+    @unittest.skipIf(sys.version_info < (3, 12), 'Export archive safety requires Python 3.12+')
+    def test_export_requires_full_source_commit_and_explicit_local_dependencies(self):
+        values = [role + '=' + identity for role, identity in self._export_ids().items()]
+        for revision, local in [('a' * 12, True), ('a' * 40, False)]:
+            args = argparse.Namespace(custom_image_id=values, source_revision=revision, use_local_dependencies=local)
+            with self.subTest(revision=revision, local=local), patch.object(release, 'run') as mutation, patch.object(release, 'output') as query:
+                with self.assertRaises(RuntimeError):
+                    release.export_existing(args)
+                mutation.assert_not_called()
+                query.assert_not_called()
+
+    @unittest.skipIf(sys.version_info < (3, 12), 'Export archive safety requires Python 3.12+')
+    def test_export_refuses_dirty_tool_head_without_any_docker_operation(self):
+        args = argparse.Namespace(custom_image_id=[role + '=' + identity for role, identity in self._export_ids().items()],
+            source_revision='a' * 40, use_local_dependencies=True)
+        with patch.object(release, 'output', return_value=' M deploy/shunio/release.py'), patch.object(release, 'run') as mutation:
+            with self.assertRaisesRegex(RuntimeError, 'clean packaging tool HEAD'):
+                release.export_existing(args)
+            mutation.assert_not_called()
+
+    @unittest.skipIf(sys.version_info < (3, 12), 'Export archive safety requires Python 3.12+')
+    def test_export_separates_runtime_source_from_new_tool_commit_without_build_pull(self):
+        identities = self._export_ids()
+        destination = self.directory / 'exported-release'
+        args = argparse.Namespace(custom_image_id=[role + '=' + identity for role, identity in identities.items()],
+            source_revision='a' * 40, use_local_dependencies=True, output=str(destination),
+            reuse_frontend_from_revision='b' * 12, reuse_frontend_image_id=identities['frontend'],
+            skill_images=None, with_cli=True)
+        calls = []
+        def image(ref):
+            role = ref.split('/')[1].split(':')[0]
+            return {'Id': identities[role], 'Os':'linux', 'Architecture':'amd64',
+                'Config':{'Labels':{'org.opencontainers.image.revision':('b' if role == 'frontend' else 'a') * 40,
+                                   'org.opencontainers.image.version':release.VERSION}}}
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command[0] == 'git':
+                self.assertEqual(command[-1], 'a' * 40)
+                archive = Path(command[command.index('-o') + 1])
+                with tarfile.open(archive, 'w') as bundle:
+                    for name in ['compose.yml','customer.env.example','release.py','shunio','README.md']:
+                        bundle.add(HERE / name, arcname='deploy/shunio/' + name)
+                    config = b'source: archived-runtime-commit\n'
+                    item = tarfile.TarInfo('config/config.yaml')
+                    item.size = len(config)
+                    bundle.addfile(item, io.BytesIO(config))
+            if command[:3] == ['docker','image','save']:
+                Path(command[command.index('-o') + 1]).write_bytes(b'exported-images')
+            if command[:2] == ['docker','cp']:
+                header = bytearray(20)
+                header[:6] = b'\x7fELF\x02\x01'
+                header[18:20] = (62).to_bytes(2, 'little')
+                Path(command[-1]).write_bytes(header)
+        dependency = {'Id':'sha256:dependency'}
+        with patch.object(release, 'output', side_effect=['','f'*40,'a'*40,'c'*40,'d'*40,'b'*40,'d'*40,'temporary-cli-container']), \
+             patch.object(release, 'run', side_effect=fake_run), \
+             patch.object(release, 'inspect_image', side_effect=image), \
+             patch.object(release, 'dependency_image', return_value=(dependency, 'example@sha256:' + 'f' * 64)) as deps:
+            release.export_existing(args)
+        self.assertEqual(deps.call_count, 6)
+        self.assertTrue(all(call.args[1] is True for call in deps.call_args_list))
+        self.assertFalse(any(command[:3] == ['docker','buildx','build'] or command[:2] == ['docker','pull'] for command in calls))
+        self.assertIn(['docker','rm','temporary-cli-container'], calls)
+        manifest = json.loads((destination / 'manifest.json').read_text())
+        self.assertEqual(manifest['source_commit'], 'a' * 40)
+        self.assertEqual(manifest['packaging_tool_commit'], 'f' * 40)
+        self.assertEqual(manifest['deployment_config_commit'], 'f' * 40)
+        self.assertIsNone(manifest['build_options'])
+        self.assertIn('no build/download parameters', manifest['export_note'])
+        for item in manifest['images']:
+            if item['kind'] == 'custom':
+                self.assertTrue(item['reused'])
+                self.assertEqual(item['source_revision'], ('b' if item['role'] == 'frontend' else 'a') * 40)
+        self.assertEqual(manifest['base_image_count'], 10)
+        self.assertEqual(manifest['skill_image_count'], 0)
+        self.assertEqual(manifest['cli_artifact']['platform'], 'linux/amd64')
+        self.assertFalse((destination / '.env').exists())
+        self.assertEqual((destination / 'config/config.yaml').read_text(), 'source: archived-runtime-commit\n')
+        self.assertIn('def export_existing', (destination / 'release.py').read_text())
+
+    def test_package_deployment_files_follow_packaging_head_not_old_runtime_archive(self):
+        context = self.directory / 'runtime-archive'
+        (context / 'deploy/shunio').mkdir(parents=True)
+        (context / 'config').mkdir()
+        (context / 'config/config.yaml').write_text('runtime: original-source-config\n')
+        tools = self.directory / 'packaging-tools'
+        tools.mkdir()
+        names = ['compose.yml', 'customer.env.example', 'release.py', 'shunio', 'README.md']
+        for name in names:
+            (context / 'deploy/shunio' / name).write_text('old-runtime-archive:' + name)
+            (tools / name).write_text('new-packaging-head:' + name)
+        destination = self.directory / 'deployment-source-test'
+        def fake_save(command, **kwargs):
+            self.assertEqual(command[:3], ['docker', 'image', 'save'])
+            Path(command[command.index('-o') + 1]).write_bytes(b'existing-images')
+        with patch.object(release, 'run', side_effect=fake_save):
+            release.write_release_package(context, destination, [], {}, [], 'a' * 40,
+                'test-timestamp', build_options=None, packaging_tool_commit='f' * 40,
+                tool_directory=tools)
+        for name in names:
+            self.assertEqual((destination / name).read_text(), 'new-packaging-head:' + name)
+        self.assertEqual((destination / 'config/config.yaml').read_text(), 'runtime: original-source-config\n')
+        manifest = json.loads((destination / 'manifest.json').read_text())
+        self.assertEqual(manifest['source_commit'], 'a' * 40)
+        self.assertEqual(manifest['packaging_tool_commit'], 'f' * 40)
+        self.assertEqual(manifest['deployment_config_commit'], 'f' * 40)
+        self.assertIsNone(manifest['build_options'])
 
     def test_apt_mirror_uses_same_no_credentials_host_validation(self):
         for invalid in ['http://mirrors.example', 'user:secret@mirrors.example', 'mirrors.example/debian']:

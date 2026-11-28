@@ -183,7 +183,7 @@ Debian 软件包源下载不稳定时，可额外加 `--apt-mirror mirrors.ustc.
 | 参数 | 分派 |
 | --- | --- |
 | `--npm-registry https://registry.npmmirror.com` | frontend 的 `NPM_REGISTRY`；app/sandbox 的 `NPM_REGISTRY` |
-| `--python-index-url https://pypi.tuna.tsinghua.edu.cn/simple` | app/docreader/sandbox 的 `PYTHON_INDEX_URL` |
+| `--python-index-url https://mirrors.aliyun.com/pypi/simple` | app/docreader/sandbox 的 `PYTHON_INDEX_URL` |
 | `--goproxy https://goproxy.cn` | app/sandbox CLI 的 `GOPROXY_ARG` |
 | `--rust-mirror https://rsproxy.cn` | app 的 `RUST_MIRROR`，仅 origin，不含路径 |
 
@@ -198,4 +198,30 @@ Debian 软件包源下载不稳定时，可额外加 `--apt-mirror mirrors.ustc.
 
 复用验证比较原提交与本次提交的完整 `frontend` Git 树，包含代码、资源、package-lock、Dockerfile、`.dockerignore`；任何前端运行内容变化都拒绝。除 revision 元数据、npm 下载源和 Node 构建内存这几个明确不影响运行行为的参数外，其他运行 buildarg 必须与镜像 provenance 完全一致；例如新增/改变 `VITE_BASE_PATH` 不能复用。源码里的默认 `VITE_BASE_PATH`、`VITE_IS_DOCKER` 也包含在 Dockerfile 树比较中。没有 runtime-build-args 标签的早期可信工具产物只接受无额外运行参数的默认配置，不能借此复用任意手工 buildarg 产物。
 
-复用不会 build 前端、不会 retag 或伪造 revision；原 `VITE_FRONTEND_COMMIT` 保留真实原提交。manifest 顶层 `source_commit` 是本次打包提交，每个自建镜像另外记录真实 `source_revision`、`source_tree_hash` 和 `reused`（前端为其独立目录树，其余为构建提交的源码根树）。前端可以真实记录旧提交179，后端和打包工具记录新的修复提交。仅修改部署工具或与前端无关的源配置不能据此伪称前端是新提交重新构建的。
+复用不会 build 前端、不会 retag 或伪造 revision；原 `VITE_FRONTEND_COMMIT` 保留真实原提交。manifest 顶层 `source_commit` 是运行源码提交（build 为当前构建提交，export 为明确指定的源码提交），每个自建镜像另外记录真实 `source_revision`、`source_tree_hash` 和 `reused`（前端为其独立目录树，其余为构建提交的源码根树）。前端可以真实记录旧提交179，后端和打包工具记录新的修复提交。仅修改部署工具或与前端无关的源配置不能据此伪称前端是新提交重新构建的。
+
+
+## 11. 已构建镜像单独导出（不重新构建）
+
+当四个客户镜像已经构建完成，或一次完整构建在后续镜像下载处失败时，可只补建缺少的镜像，再用 `export` 单独打包。该子命令不会执行 build、pull 或更改已有四个客户镜像标签；六个依赖必须明确选择本地模式，检查 amd64 和可信 RepoDigest 后打发布别名。
+
+```bash
+# 维护者先确认并填写完整运行源码SHA和四个实际Image ID。
+# 它们必须来自可信构建记录和本机inspect，不能使用省略号或仅镜像tag。
+./deploy/shunio/shunio export \
+  --source-revision "$SOURCE_REVISION" \
+  --output /absolute/new/release-directory \
+  --custom-image-id "frontend=$FRONTEND_IMAGE_ID" \
+  --custom-image-id "app=$APP_IMAGE_ID" \
+  --custom-image-id "docreader=$DOCREADER_IMAGE_ID" \
+  --custom-image-id "sandbox=$SANDBOX_IMAGE_ID" \
+  --use-local-dependencies --with-cli \
+  --reuse-frontend-from-revision "$FRONTEND_SOURCE_REVISION" \
+  --reuse-frontend-image-id "$FRONTEND_IMAGE_ID"
+```
+
+`--source-revision` 必须是本地可验证的完整40位提交SHA；运行工具的当前HEAD也必须已提交且干净。四个 `--custom-image-id` 必须完整、无重复，固定客户镜像标签的 ID/架构/版本逐一验证；app/docreader/sandbox 的 revision 标签必须等于运行源码SHA，不能用新的打包工具提交冒充。前端若来自另一提交，必须同时提供复用两个参数，继续严格比较前端树和运行参数；同源前端也必须通过ID、来源、树验证，不存在“跳过验证导出”的开关。
+
+镜像对应的运行源码及 `config/config.yaml` 从 `source_commit` 的 git archive 获取；部署用 `compose.yml`、凭据模板、`release.py`、shell入口及本说明全部来自当前干净包装HEAD，允许修正启动编排而不重建业务镜像。manifest 用 `packaging_tool_commit` 与相同值的 `deployment_config_commit` 明确记录工具和部署配置来源；build 流程这两个值均与构建源码提交相同，每个镜像保留真实 `source_revision/source_tree_hash/reused`。`build_options` 为 null，`export_note` 明确说明是在导出现有精确ID，不伪造之前用了哪个下载源。`--with-cli` 仍从已验证app镜像的 `/usr/local/bin/shunio` 提取，不添加第11镜像；可选技能清单同 build 一样显式传入，不迁移本地开发数据库、业务文件或旧会话。
+
+国内镜像站的示例和曾返回200的索引不保证任何时刻、所有容器网络都可达。Aliyun PyPI目前提供与官方哈希一致的 uv 0.12.4 x86_64 wheel；实际构建仍需验证当次下载，并保留锁版本和哈希校验。镜像站暂时失败时可改参数重试，不应因此删除锁文件或取消校验。
