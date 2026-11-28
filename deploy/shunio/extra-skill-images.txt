@@ -1,0 +1,4 @@
+# Explicit allowlist: one existing, tagged linux/amd64 image per line.
+# Do not list container IDs or old session snapshots containing client data/secrets.
+# Example after reviewing/cleaning a skill image:
+# shunio/skills-report:hqcw1127-v1.0.0

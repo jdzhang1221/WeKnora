@@ -101,6 +101,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     fi
 RUN --mount=type=cache,target=/go/pkg/mod cp -r /go/pkg/mod/github.com/yanyiwu/ /app/yanyiwu/
 
+# Ship the customer CLI and retain the existing command as a compatibility alias.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    cd cli && CGO_ENABLED=0 go build -trimpath \
+      -ldflags="-s -w -X github.com/Tencent/WeKnora/cli/internal/build.CommandName=shunio -X github.com/Tencent/WeKnora/cli/internal/build.ProductName=Shunio -X github.com/Tencent/WeKnora/cli/internal/build.Version=${VERSION_ARG} -X github.com/Tencent/WeKnora/cli/internal/build.Commit=${COMMIT_ID_ARG}" \
+      -o /app/shunio .
+
 # Final stage
 FROM debian:12.12-slim
 
@@ -157,6 +164,8 @@ COPY --from=builder /app/migrations ./migrations
 COPY --from=builder /app/dataset/samples ./dataset/samples
 COPY --from=builder /root/.duckdb /home/appuser/.duckdb
 COPY --from=builder /app/WeKnora .
+COPY --from=builder /app/shunio /usr/local/bin/shunio
+RUN ln -s shunio /usr/local/bin/weknora
 COPY --from=builder /license-bundle/ ./
 
 # Copy and make entrypoint script executable

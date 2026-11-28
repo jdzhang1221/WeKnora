@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if ! command -v python3 >/dev/null 2>&1; then
+  printf '%s\n' 'ERROR: Python 3.9+ is required for Shunio deployment tools.' >&2
+  exit 1
+fi
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
+  printf '%s\n' 'ERROR: Install Python 3.9+ before running Shunio preflight (build needs 3.12+).' >&2
+  exit 1
+fi
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+exec python3 "$SCRIPT_DIR/release.py" "$@"

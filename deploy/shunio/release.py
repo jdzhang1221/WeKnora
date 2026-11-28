@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Explicit, offline-friendly customer release/deployment tools (stdlib only)."""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+if sys.version_info < (3, 9):
+    print('ERROR: Shunio customer tools require Python 3.9+; install a supported Python3 before running preflight', file=sys.stderr)
+    sys.exit(1)
+import tarfile
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+VERSION = 'hqcw1127-v1.0.0'
+PROJECT = 'shunio-hqcw1127'
+HERE = Path(__file__).resolve().parent
+DEPENDENCIES = {
+    'POSTGRES_IMAGE': 'paradedb/paradedb:v0.25.11-pg17',
+    'REDIS_IMAGE': 'redis:7.0-alpine',
+    'CLICKHOUSE_IMAGE': 'clickhouse/clickhouse-server:24.8',
+    'LANGFUSE_MINIO_IMAGE': 'pgsty/minio:RELEASE.2026-08-04T00-00-00Z',
+    'LANGFUSE_WORKER_IMAGE': 'langfuse/langfuse-worker:3',
+    'LANGFUSE_WEB_IMAGE': 'langfuse/langfuse:3',
+}
+VOLUMES = ['postgres-data', 'redis-data', 'data-files', 'docreader-tmp',
+           'langfuse_clickhouse_data', 'langfuse_clickhouse_logs', 'langfuse_minio_data']
+STOP_WRITERS = ['frontend', 'app', 'docreader', 'langfuse-web', 'langfuse-worker']
+
+def fail(message):
+    raise RuntimeError(message)
+
+def run(args, *, capture=False, **kwargs):
+    if "stdout" not in kwargs:
+        kwargs["stdout"] = subprocess.PIPE if capture else None
+    return subprocess.run([str(x) for x in args], check=True, text=capture, **kwargs)
+
+def output(args):
+    return run(args, capture=True).stdout.strip()
+
+def read_env(path):
+    data = {}
+    if not path.is_file():
+        fail(f'Missing {path}; run init-env first')
+    for line in path.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        key, sep, value = line.partition('=')
+        if not sep or not re.fullmatch(r'[A-Z][A-Z0-9_]*', key):
+            fail(f'Invalid environment line in {path}; use KEY=value')
+        if value.startswith(("'", '"')):
+            if len(value) < 2 or value[-1] != value[0]:
+                fail(f'Unclosed quote for {key}')
+            value = value[1:-1]
+        # Generated files use plain hex secrets, never shell evaluation.
+        data[key] = value
+    return data
+
+def compose(directory, *args, capture=False, **kwargs):
+    directory = Path(directory).resolve()
+    # Use only process essentials; arbitrary inherited model/storage credentials
+    # must not become Compose interpolation values or customer container env.
+    env = {key: value for key, value in os.environ.items() if key in
+           ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'XDG_RUNTIME_DIR', 'DOCKER_CONFIG')}
+    read_env(directory / 'images.lock.env')
+    read_env(directory / '.env')
+    return run(['docker', 'compose', '--project-name', PROJECT,
+                '--project-directory', directory,
+                '--env-file', directory / 'images.lock.env', '--env-file', directory / '.env',
+                '-f', directory / 'compose.yml', *args], capture=capture, env=env, **kwargs)
+
+def inspect_image(ref):
+    image = json.loads(output(['docker', 'image', 'inspect', ref]))[0]
+    if image['Os'] != 'linux' or image['Architecture'] != 'amd64':
+        fail(f'{ref}: expected linux/amd64, got {image["Os"]}/{image["Architecture"]}')
+    return image
+
+def digest(path):
+    hasher = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+def checksums(directory):
+    lines = []
+    for path in sorted(directory.rglob('*')):
+        if path.is_file() and path.name != 'SHA256SUMS':
+            lines.append(f'{digest(path)}  {path.relative_to(directory).as_posix()}\n')
+    (directory / 'SHA256SUMS').write_text(''.join(lines))
+
+def verify(directory):
+    directory = Path(directory).resolve()
+    for line in (directory / 'SHA256SUMS').read_text().splitlines():
+        wanted, name = line.split('  ', 1)
+        path = (directory / name).resolve()
+        if not path.is_relative_to(directory) or not path.is_file():
+            fail(f'Invalid/missing checksum path: {name}')
+        if digest(path) != wanted:
+            fail(f'Checksum mismatch: {name}')
+    print('Release checksums verified')
+
+def build(args):
+    if sys.version_info < (3, 12):
+        fail('Building/exporting requires Python 3.12+ for safe git archive extraction; customer runtime tools require 3.9+')
+    root = HERE.parents[1]
+    if not (root / '.git').exists():
+        fail('build must run from the source checkout')
+    if output(['git', '-C', root, 'status', '--porcelain', '--untracked-files=all']):
+        fail('Build requires a committed, clean checkout; no local business files or secrets are copied')
+    commit = output(['git', '-C', root, 'rev-parse', 'HEAD'])
+    dest = Path(args.output).expanduser().resolve()
+    if dest.exists():
+        fail('Output must be a new directory; existing releases are never overwritten')
+    # Refuse output under source: it could enter a future build context by mistake.
+    if dest.is_relative_to(root):
+        fail('Choose an output directory outside the source checkout')
+    extra = []
+    if args.skill_images:
+        for line in Path(args.skill_images).read_text().splitlines():
+            ref = line.strip()
+            if not ref or ref.startswith('#'):
+                continue
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._/:@-]*', ref) or (':' not in ref.rsplit('/', 1)[-1]) or '@' in ref:
+                fail(f'Expected explicit image:tag: {ref}')
+            if ref.endswith(':latest') or ref.startswith('sha256:'):
+                fail(f'Skill images need explicit versioned tags: {ref}')
+            inspect_image(ref)
+            if ref not in extra:
+                extra.append(ref)
+    records, locks = [], {}
+    cli_artifact = None
+    with tempfile.TemporaryDirectory(prefix='shunio-build-') as tmp:
+        temp = Path(tmp)
+        archive = temp / 'source.tar'
+        run(['git', '-C', root, 'archive', '--format=tar', '-o', archive, commit])
+        context = temp / 'source'
+        context.mkdir()
+        with tarfile.open(archive) as bundle:
+            # git archive is local trusted committed source, not an uploaded archive.
+            bundle.extractall(context, filter='data')
+        definitions = [
+            ('frontend', context / 'frontend/Dockerfile', context / 'frontend', []),
+            ('app', context / 'docker/Dockerfile.app', context, []),
+            ('docreader', context / 'docker/Dockerfile.docreader', context, []),
+            ('sandbox', context / 'docker/Dockerfile.sandbox', context, ['--target', 'sandbox']),
+        ]
+        timestamp = datetime.now(timezone.utc).isoformat()
+        for name, dockerfile, cwd, extra_args in definitions:
+            ref = f'shunio/{name}:{VERSION}'
+            command = ['docker', 'buildx', 'build', '--platform', 'linux/amd64', '--load',
+                       '-f', dockerfile, '-t', ref, '--label', f'org.opencontainers.image.revision={commit}',
+                       '--label', f'org.opencontainers.image.version={VERSION}', *extra_args]
+            if name == 'frontend':
+                command += ['--build-arg', f'VITE_FRONTEND_COMMIT={commit[:12]}']
+            else:
+                command += ['--build-arg', f'VERSION_ARG={VERSION}', '--build-arg', f'COMMIT_ID_ARG={commit}']
+                if name in ('app', 'docreader'):
+                    command += ['--build-arg', f'BUILD_TIME_ARG={timestamp}']
+            run([*command, cwd])
+            records.append({'kind': 'custom', 'role': name, 'ref': ref, 'id': inspect_image(ref)['Id']})
+        for variable, source in DEPENDENCIES.items():
+            run(['docker', 'pull', '--platform', 'linux/amd64', source])
+            inspected = inspect_image(source)
+            repo = source.rsplit(':', 1)[0]
+            repo_digests = [d for d in inspected.get('RepoDigests', []) if d.startswith(repo + '@')]
+            if not repo_digests:
+                fail(f'No resolved repository digest for {source}')
+            alias = f'shunio/dependency-{variable.lower().removesuffix("_image").replace("_", "-")}:{VERSION}'
+            run(['docker', 'tag', inspected['Id'], alias])
+            locks[variable] = alias
+            records.append({'kind': 'dependency', 'role': variable, 'ref': alias,
+                            'source': source, 'digest': repo_digests[0], 'id': inspected['Id']})
+        base_refs = {r['ref'] for r in records}
+        for ref in extra:
+            if ref in base_refs:
+                fail(f'Skill image duplicates a base image: {ref}')
+            records.append({'kind': 'skill', 'ref': ref, 'id': inspect_image(ref)['Id']})
+        dest.mkdir(parents=True)
+        (dest / 'config').mkdir()
+        for name in ['compose.yml', 'customer.env.example', 'release.py', 'shunio', 'README.md']:
+            shutil.copy2(context / 'deploy/shunio' / name, dest / name)
+        shutil.copy2(context / 'config/config.yaml', dest / 'config/config.yaml')
+        if args.with_cli:
+            (dest / 'bin').mkdir()
+            container = output(['docker', 'create', '--platform', 'linux/amd64', '--entrypoint', '/bin/true', f'shunio/app:{VERSION}'])
+            try:
+                binary = dest / 'bin/shunio-linux-amd64'
+                run(['docker', 'cp', f'{container}:/usr/local/bin/shunio', binary])
+                header = binary.open('rb').read(20)
+                if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != 62:
+                    fail('Packaged CLI must be a Linux x86-64 ELF executable')
+                binary.chmod(0o755)
+                cli_artifact = {'path': 'bin/shunio-linux-amd64', 'platform': 'linux/amd64', 'sha256': digest(binary)}
+            finally:
+                run(['docker', 'rm', container])
+        (dest / 'extra-skill-images.txt').write_text(
+            '# Reviewed explicit image references; IDs/architecture are in manifest.json.\n' +
+            ''.join(ref + '\n' for ref in extra))
+        (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
+        (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
+            'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
+            'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
+        run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
+        checksums(dest)
+    print(f'Release ready: {dest}; 10 base images + {len(extra)} reviewed skill images')
+
+def init_env(args):
+    directory = Path(args.directory).resolve()
+    path = directory / '.env'
+    runtime_config = directory / 'config/runtime.yaml'
+    if not runtime_config.exists():
+        shutil.copy2(directory / 'config/config.yaml', runtime_config)
+    if path.exists():
+        print(f'Preserved existing {path}; no secrets rotated')
+        return
+    url = urlsplit(args.public_url)
+    if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ('', '/'):
+        fail('--public-url must be an http(s) origin, e.g. http://192.168.1.20')
+    if not re.fullmatch(r'[A-Za-z0-9.-]+', url.hostname):
+        fail('Use an IPv4 address or DNS name for this deployment')
+    if not re.fullmatch(r'[^\s=@]+@[^\s=@]+', args.admin_email):
+        fail('Provide the customer Langfuse administrator email')
+    values = read_env(directory / 'customer.env.example')
+    for key in ['DB_PASSWORD', 'REDIS_PASSWORD', 'JWT_SECRET', 'LANGFUSE_SALT', 'LANGFUSE_ENCRYPTION_KEY',
+                'LANGFUSE_NEXTAUTH_SECRET', 'LANGFUSE_CLICKHOUSE_PASSWORD', 'LANGFUSE_MINIO_PASSWORD', 'LANGFUSE_INIT_USER_PASSWORD']:
+        values[key] = secrets.token_hex(32)
+    values['SYSTEM_AES_KEY'] = secrets.token_hex(16)  # exactly 32 ASCII bytes
+    values['LANGFUSE_PUBLIC_KEY'] = 'pk-lf-' + secrets.token_hex(16)
+    values['LANGFUSE_SECRET_KEY'] = 'sk-lf-' + secrets.token_hex(32)
+    values['LANGFUSE_INIT_PROJECT_PUBLIC_KEY'] = values['LANGFUSE_PUBLIC_KEY']
+    values['LANGFUSE_INIT_PROJECT_SECRET_KEY'] = values['LANGFUSE_SECRET_KEY']
+    values['LANGFUSE_NEXTAUTH_URL'] = args.langfuse_url or f'{url.scheme}://{url.hostname}:3000'
+    values['LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT'] = args.media_url or f'{url.scheme}://{url.hostname}:9100'
+    values['LANGFUSE_INIT_USER_EMAIL'] = args.admin_email
+    values['APP_EXTERNAL_URL'] = args.public_url.rstrip('/')
+    for key, value in values.items():
+        if any(c in value for c in '\r\n$#'):
+            fail(f'{key}: unsupported newline or dotenv interpolation character')
+    # O_EXCL ensures a concurrent invocation never replaces existing credentials.
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as stream:
+        stream.write('# Customer secrets: preserve and back up; never copy into a release.\n')
+        stream.write(''.join(f'{k}={v}\n' for k, v in values.items()))
+    print(f'Created {path} once; administrator password is stored there, not printed')
+
+def validate_config(directory):
+    env = read_env(directory / '.env')
+    if env.get('SHUNIO_VERSION') != VERSION:
+        fail(f'SHUNIO_VERSION must match this release: {VERSION}')
+    required = ['DB_USER', 'DB_NAME', 'DB_PASSWORD', 'REDIS_PASSWORD', 'JWT_SECRET', 'SYSTEM_AES_KEY',
+                'LANGFUSE_SALT', 'LANGFUSE_ENCRYPTION_KEY', 'LANGFUSE_NEXTAUTH_SECRET',
+                'LANGFUSE_CLICKHOUSE_PASSWORD', 'LANGFUSE_MINIO_PASSWORD', 'LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY']
+    for key in required:
+        if not env.get(key):
+            fail(f'Missing {key}; no values are printed')
+    if len(env['SYSTEM_AES_KEY'].encode()) != 32:
+        fail('SYSTEM_AES_KEY must remain exactly 32 bytes')
+    for key in ['DB_USER', 'DB_NAME', 'LANGFUSE_DB_NAME']:
+        if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*', env.get(key, '')):
+            fail(f'{key} must be a simple SQL identifier')
+    if env.get('LANGFUSE_HOST') != 'http://langfuse-web:3000':
+        fail('LANGFUSE_HOST must use the internal URL http://langfuse-web:3000')
+    if env.get('WEKNORA_SANDBOX_DOCKER_ENABLED') != 'true' or env.get('STORAGE_TYPE') != 'local':
+        fail('This release requires local file storage and enabled Docker sandbox')
+    compose(directory, 'config', '--quiet')
+    return env
+
+def manifest_images(directory):
+    manifest = json.loads((directory / 'manifest.json').read_text())
+    if manifest.get('project') != PROJECT or manifest.get('platform') != 'linux/amd64':
+        fail('Wrong project/platform in release manifest')
+    for record in manifest['images']:
+        image = inspect_image(record['ref'])
+        if image['Id'] != record['id']:
+            fail(f'Local image ID mismatch: {record["ref"]}')
+    return manifest
+
+
+def inspect_release(args):
+    manifest = manifest_images(Path(args.directory).resolve())
+    print(json.dumps({key: manifest.get(key) for key in
+          ['version', 'project', 'platform', 'source_commit', 'base_image_count',
+           'skill_image_count', 'cli_artifact', 'images']}, indent=2))
+
+
+def preflight(args):
+    directory = Path(args.directory).resolve()
+    if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'amd64'):
+        fail('Customer runtime must be Linux x86_64/amd64')
+    ostext = Path('/etc/os-release').read_text() if Path('/etc/os-release').exists() else ''
+    if re.search(r'^ID="?centos"?$', ostext, re.M) and re.search(r'^VERSION_ID="?7', ostext, re.M):
+        print('NOTICE: CentOS 7 is end-of-life; verify kernel/libseccomp/runtime compatibility and every image before acceptance')
+    info = json.loads(output(['docker', 'info', '--format', '{{json .}}']))
+    if info.get('OSType') != 'linux' or info.get('Architecture') not in ('x86_64', 'amd64'):
+        fail('Docker server must report linux/amd64')
+    if not Path('/var/run/docker.sock').is_socket():
+        fail('Local /var/run/docker.sock is required for session sandboxes')
+    if os.environ.get('DOCKER_HOST') or os.environ.get('DOCKER_CONTEXT'):
+        fail('Unset DOCKER_HOST/DOCKER_CONTEXT and select the local Docker engine')
+    if output(['docker', 'context', 'show']) != 'default':
+        fail('Use the default local Docker context')
+    print(f'Host kernel: {platform.release()}; Docker server: {info.get("ServerVersion", "unknown")}; storage: {info.get("Driver", "unknown")}')
+    for warning in info.get('Warnings') or []:
+        print(f'Docker warning: {warning}')
+    run(['docker', 'compose', 'version'])
+    validate_config(directory)
+    print(f'Preflight passed; free disk: {shutil.disk_usage(directory).free // (1024**3)} GiB')
+
+def install(args):
+    directory = Path(args.directory).resolve()
+    verify(directory)
+    preflight(args)
+    run(['docker', 'image', 'load', '-i', directory / 'images.tar'])
+    manifest_images(directory)
+    print('Images imported and IDs/platform verified. Run start explicitly when ready.')
+
+def start(args):
+    directory = Path(args.directory).resolve()
+    preflight(args)
+    manifest_images(directory)
+    compose(directory, 'up', '-d', '--no-build', '--pull', 'never')
+    compose(directory, 'ps', '--all')
+    print('Startup requested; inspect status/health and accept only after the documented functional checks')
+
+def status(args):
+    directory = Path(args.directory).resolve()
+    compose(directory, 'ps', '--all')
+    ids = output(['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project={PROJECT}']).splitlines()
+    if ids:
+        run(['docker', 'inspect', '--format', '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}', *ids])
+
+
+def sandbox_inventory(args):
+    # Listing only: never commit/export/stop containers discovered by a label.
+    preflight(args)
+    command = ['docker', 'ps', '-aq', '--filter', 'label=com.weknora.sandbox.managed=true']
+    for key, value in [('weknora_tenant_id', args.tenant_id),
+                       ('weknora_sandbox_config_id', args.config_id),
+                       ('weknora_session_id', args.session_id)]:
+        if value:
+            if any(c in value for c in '\r\n'):
+                fail('Inventory filters cannot contain line breaks')
+            command += ['--filter', f'label={key}={value}']
+    ids = output(command).splitlines()
+    records = []
+    allowed_labels = ['weknora_tenant_id', 'weknora_owner_tenant_id',
+        'weknora_sandbox_config_id', 'weknora_session_id', 'weknora_machine_digest',
+        'weknora_allocation', 'weknora_binding_version', 'weknora_provider']
+    for identity in ids:
+        item = json.loads(output(['docker', 'inspect', identity]))[0]
+        labels = item.get('Config', {}).get('Labels') or {}
+        if labels.get('com.weknora.sandbox.managed') != 'true':
+            fail(f'Inventory container lost ownership label: {identity}')
+        records.append({'container_id': item['Id'], 'image_id': item['Image'],
+            'image_ref': item.get('Config', {}).get('Image'), 'state': item['State']['Status'],
+            'ownership': {key: labels[key] for key in allowed_labels if key in labels},
+            'mounts': [{key: mount.get(key) for key in ['Type','Name','Source','Destination','RW']}
+                       for mount in item.get('Mounts', [])],
+            'writable_paths': ['/workspace', '/var/lib/weknora/workspace.git', '/var/lib/weknora/sessions'],
+            'note': 'User allocation has machine_digest instead of session_id; map sessions via application database. No environment or credentials exported.'})
+    target = Path(args.output).expanduser().resolve()
+    data = {'project': PROJECT, 'created_at': datetime.now(timezone.utc).isoformat(),
+        'filters': {'tenant_id': args.tenant_id, 'config_id': args.config_id, 'session_id': args.session_id},
+        'scope_warning': 'Managed label is shared with other deployments; review tenant/config/session ownership before backing up any listed item.',
+        'containers': records}
+    with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as stream:
+        json.dump(data, stream, indent=2)
+        stream.write('\n')
+    print(f'Wrote metadata-only inventory for {len(records)} sandbox containers to {target}; no containers changed')
+
+
+def backup(args):
+    directory = Path(args.directory).resolve()
+    dest = Path(args.output).expanduser().resolve()
+    if dest.exists() or dest.is_relative_to(directory):
+        fail('Backup output must be a new directory outside the deployment directory')
+    if not args.confirm_quiesced:
+        fail('Stop external traffic and all scheduled/API writers, drain queues and sandbox jobs, then pass --confirm-quiesced')
+    preflight(args)
+    print('NOTICE: Core backup excludes dynamic sandbox writable layers and mounts; follow README sandbox inventory/backup steps before claiming a full backup')
+    env = read_env(directory / '.env')
+    # Bind backup to the real daemon volume mountpoints; never use a broad host path.
+    dest.mkdir(parents=True, mode=0o700)
+    os.chmod(dest, 0o700)
+    active = compose(directory, 'ps', '--status', 'running', '--services', capture=True).stdout.splitlines()
+    running_writers = [s for s in STOP_WRITERS if s in active]
+    compose(directory, 'stop', *STOP_WRITERS)
+    # PG logical dumps include app + Langfuse databases and global roles.
+    for database in [env['DB_NAME'], env['LANGFUSE_DB_NAME']]:
+        with (dest / f'{database}.dump').open('wb') as stream:
+            compose(directory, 'exec', '-T', 'postgres', 'pg_dump', '-U', env['DB_USER'], '-Fc', database, stdout=stream)
+    with (dest / 'roles.sql').open('wb') as stream:
+        compose(directory, 'exec', '-T', 'postgres', 'pg_dumpall', '-U', env['DB_USER'], '--globals-only', stdout=stream)
+    compose(directory, 'stop', 'postgres', 'redis', 'langfuse-clickhouse', 'langfuse-minio')
+    inventory = []
+    for short in VOLUMES:
+        volume = f'{PROJECT}_{short}'
+        details = json.loads(output(['docker', 'volume', 'inspect', volume]))[0]
+        if details.get('Labels', {}).get('com.docker.compose.project') != PROJECT:
+            fail(f'Refusing volume outside project: {volume}')
+        mount = Path(details['Mountpoint']).resolve()
+        if not mount.is_dir():
+            fail(f'Volume mountpoint unavailable: {mount}; run backup as root on the customer Linux host')
+        target = dest / f'{short}.tar'
+        run(['tar', '--numeric-owner', '--acls', '--xattrs', '-cpf', target, '-C', mount, '.'])
+        inventory.append({'volume': volume, 'archive': target.name})
+    for name in ['.env', 'images.lock.env', 'manifest.json', 'compose.yml']:
+        shutil.copy2(directory / name, dest / name)
+    shutil.copytree(directory / 'config', dest / 'config')
+    (dest / 'backup.json').write_text(json.dumps({'project': PROJECT, 'version': VERSION,
+        'created_at': datetime.now(timezone.utc).isoformat(), 'volumes': inventory,
+        'writers_previously_running': running_writers, 'sandbox_coverage': 'NOT_INCLUDED: dynamic writable layers/mounts require reviewed separate backup',
+        'note': 'Services deliberately left stopped; resume with shunio start after backup verification'}, indent=2) + '\n')
+    checksums(dest)
+    print(f'Consistent stopped-volume backup complete: {dest}. Services remain stopped; run start to resume.')
+
+def restore(args):
+    fail('Automatic overwrite restore is intentionally disabled. See README: verify backup, create an isolated target/project, restore exact volumes/databases, verify, then schedule cutover. No data was changed.')
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    p = sub.add_parser('build', help='Build/export 4 custom + 6 dependency images; changes only local image store and output')
+    p.add_argument('--output', required=True)
+    p.add_argument('--skill-images', help='Explicit reviewed image:tag allowlist; no automatic discovery')
+    p.add_argument('--with-cli', action='store_true', help='Extract Linux amd64 CLI from app image into package/bin; no extra image')
+    p.set_defaults(func=build)
+    for name, function in [('verify', lambda a: verify(Path(a.directory))), ('inspect', inspect_release),
+                           ('preflight', preflight), ('install', install), ('start', start), ('status', status), ('sandbox-inventory', sandbox_inventory), ('backup', backup), ('restore', restore), ('init-env', init_env)]:
+        p = sub.add_parser(name)
+        p.add_argument('--directory', default=str(HERE), help='Release package directory')
+        if name == 'init-env':
+            p.add_argument('--public-url', required=True)
+            p.add_argument('--admin-email', required=True)
+            p.add_argument('--langfuse-url')
+            p.add_argument('--media-url')
+        if name == 'sandbox-inventory':
+            p.add_argument('--output', required=True, help='New 0600 JSON metadata inventory; no container contents copied')
+            p.add_argument('--tenant-id')
+            p.add_argument('--config-id')
+            p.add_argument('--session-id')
+        if name == 'backup':
+            p.add_argument('--output', required=True)
+            p.add_argument('--confirm-quiesced', action='store_true')
+        p.set_defaults(func=function)
+    args = parser.parse_args()
+    try:
+        args.func(args)
+    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main())
