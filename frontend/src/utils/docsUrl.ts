@@ -1,5 +1,7 @@
-/** Public deployment of website-docs (VitePress, base `/docs/`). */
-export const DOCS_BASE_URL = 'https://weknora.weixin.qq.com/docs/'
+import { BRAND } from '../config/brand.ts'
+
+/** Customer help is served by the app through the same origin. */
+export const DOCS_BASE_URL = BRAND.docsBaseUrl
 
 /**
  * Doc pages linked from the UI, as website-docs paths without the `.md`
@@ -13,6 +15,7 @@ export const DOC_PAGES = {
   knowledgeGraph: '03-features/09-knowledge-graph',
   imIntegration: '03-features/12-im-integration',
   apiOverview: '04-api/01-api-overview',
+  cli: '05-clients/02-cli',
   troubleshootingMigrations: '01-getting-started/05-troubleshooting#database-migrations',
   sandboxDeployment: '06-development/04-sandbox-deployment',
 } as const

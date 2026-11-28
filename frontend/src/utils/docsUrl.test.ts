@@ -40,7 +40,7 @@ test('every linked doc page and anchor exists in website-docs', () => {
   }
 })
 
-test('docsUrl points at the public docs site', () => {
-  assert.equal(docsUrl('home'), 'https://weknora.weixin.qq.com/docs/')
-  assert.equal(docsUrl('models'), 'https://weknora.weixin.qq.com/docs/03-features/06-models')
+test('docsUrl points at the customer help on the same origin', () => {
+  assert.equal(docsUrl('home'), '/help/')
+  assert.equal(docsUrl('models'), '/help/03-features/06-models')
 })

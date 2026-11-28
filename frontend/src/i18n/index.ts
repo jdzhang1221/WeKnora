@@ -3,6 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { isEmbedPage } from '../utils/authRefresh.ts'
 import { pluralRules } from './pluralizationRules.ts'
 import { BUILT_IN_DEFAULT, resolveDefaultLocale } from './resolveDefaultLocale.ts'
+import { brandLocaleMessages } from '../config/brand.ts'
 
 export const SUPPORTED_MAIN_LOCALES = [
   'zh-CN',
@@ -148,7 +149,7 @@ export async function loadLocaleMessages(rawLocale: string): Promise<SupportedMa
     .then((mod) => {
       const embedSeed = embedSeedMessages.get(target)
       const bundle = embedSeed ? mergePlainRecords(embedSeed, mod.default) : mod.default
-      i18n.global.setLocaleMessage(target, bundle as never)
+      i18n.global.setLocaleMessage(target, brandLocaleMessages(bundle) as never)
       loadedLocales.add(target)
       return target
     })
@@ -175,12 +176,13 @@ export function seedEmbedLocaleMessages(
   for (const locale of SUPPORTED_MAIN_LOCALES) {
     const seed = bundles[locale]
     if (!seed) continue
-    embedSeedMessages.set(locale, seed)
+    const brandedSeed = brandLocaleMessages(seed)
+    embedSeedMessages.set(locale, brandedSeed)
     if (loadedLocales.has(locale)) {
       const current = i18n.global.getLocaleMessage(locale) as unknown as Record<string, unknown>
-      i18n.global.setLocaleMessage(locale, mergePlainRecords(seed, current) as never)
+      i18n.global.setLocaleMessage(locale, mergePlainRecords(brandedSeed, current) as never)
     } else {
-      i18n.global.setLocaleMessage(locale, seed as never)
+      i18n.global.setLocaleMessage(locale, brandedSeed as never)
     }
   }
   return syncEmbedSharedLocale(activeLocale)
@@ -229,7 +231,7 @@ watch(
 
 if (typeof window !== 'undefined' && !isEmbedSurface()) {
   void initI18n().catch((err) => {
-    console.warn('[WeKnora] Initial locale bundle failed to preload; will retry on bootstrap:', err)
+    console.warn('[Shunio] Initial locale bundle failed to preload; will retry on bootstrap:', err)
   })
 }
 

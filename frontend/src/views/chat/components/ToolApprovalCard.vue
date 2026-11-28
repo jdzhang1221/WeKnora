@@ -103,6 +103,7 @@ import { resumeSuspendedRunKey } from '@/utils/suspendedRun'
 import { usePromptCountdown } from '@/composables/usePromptCountdown'
 import { markPromptSubmitted, promptSubmission, usePromptDock } from '@/composables/usePromptDock'
 import { isSubmitKey } from '@/utils/promptKeys'
+import { BRAND, brandText } from '@/config/brand'
 
 const props = defineProps<{
   pendingId: string
@@ -183,7 +184,7 @@ const awaitingInDock = computed(() => open.value && props.variant !== 'dock' && 
 const hasArgs = computed(() => argsText.value.trim().length > 0)
 
 // The service name the backend gives its own operations (run_operation).
-const isOperation = computed(() => props.serviceName === 'WeKnora')
+const isOperation = computed(() => props.serviceName === 'WeKnora' || props.serviceName === BRAND.name)
 
 // A batch operation ends its description with one "- " line per item it acts
 // on; those render as a list so every item stays visible. "Label: value"
@@ -345,7 +346,7 @@ const headerIcon = computed(() => {
 
 const targetLabel = computed(() => (
   t('agentStream.toolApproval.targetWithTool', {
-    service: props.serviceName,
+    service: brandText(props.serviceName),
     tool: props.mcpToolName,
   })
 ))

@@ -20,8 +20,8 @@ import (
 	"github.com/Tencent/WeKnora/cli/cmd/doctor"
 	"github.com/Tencent/WeKnora/cli/cmd/kb"
 	linkcmd "github.com/Tencent/WeKnora/cli/cmd/link"
-	messagecmd "github.com/Tencent/WeKnora/cli/cmd/message"
 	mcpcmd "github.com/Tencent/WeKnora/cli/cmd/mcp"
+	messagecmd "github.com/Tencent/WeKnora/cli/cmd/message"
 	modelcmd "github.com/Tencent/WeKnora/cli/cmd/model"
 	profilecmd "github.com/Tencent/WeKnora/cli/cmd/profile"
 	"github.com/Tencent/WeKnora/cli/cmd/search"
@@ -134,8 +134,8 @@ var cobraFlagErrorPrefixes = []string{
 func NewRootCmd(f *cmdutil.Factory) *cobra.Command {
 	v, commit, date := build.Info()
 	cmd := &cobra.Command{
-		Use:   "weknora",
-		Short: "WeKnora CLI",
+		Use:   build.CommandName,
+		Short: build.ProductName + " CLI",
 		Long: `Command-line client for the WeKnora RAG server. Manage knowledge bases
 and documents, run hybrid search, chat with grounded answers, or expose
 a curated read-only MCP tool surface for AI agents.`,
@@ -186,7 +186,7 @@ a curated read-only MCP tool surface for AI agents.`,
 		},
 	}
 	// Match `weknora version` line format so both forms output the same.
-	cmd.SetVersionTemplate("weknora {{.Version}}\n")
+	cmd.SetVersionTemplate(build.CommandName + " {{.Version}}\n")
 	addGlobalFlags(cmd)
 	// Wrap cobra's flag-parsing errors as FlagError so cmdutil.ExitCode maps
 	// them to exit 2. "unknown command" errors are detected by message prefix
@@ -217,6 +217,16 @@ a curated read-only MCP tool surface for AI agents.`,
 	cmd.AddCommand(newCmdExitCodes())
 	cmd.AddCommand(newCmdSchema())
 	installUnknownSubcommandGuard(cmd)
+	var brandHelp func(*cobra.Command)
+	brandHelp = func(c *cobra.Command) {
+		c.Short = build.DisplayText(c.Short)
+		c.Long = build.DisplayText(c.Long)
+		c.Example = build.DisplayText(c.Example)
+		for _, child := range c.Commands() {
+			brandHelp(child)
+		}
+	}
+	brandHelp(cmd)
 	return cmd
 }
 
@@ -267,7 +277,7 @@ func newVersionCmd(f *cmdutil.Factory) *cobra.Command {
 					"date":    date,
 				}, nil)
 			}
-			fmt.Fprintf(c.OutOrStdout(), "weknora %s (commit %s, built %s)\n", v, commit, date)
+			fmt.Fprintf(c.OutOrStdout(), "%s %s (commit %s, built %s)\n", build.CommandName, v, commit, date)
 			return nil
 		},
 	}

@@ -9,8 +9,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// PublicBaseURL is where the documentation site serves these pages.
-const PublicBaseURL = "https://weknora.weixin.qq.com/docs/"
+// PublicBaseURL keeps help links on the customer's own deployment.
+const PublicBaseURL = "/help/"
 
 // maxSectionLevel is the deepest heading that starts its own section; deeper
 // headings stay in their section's text. The site anchors every level, and
@@ -283,14 +283,21 @@ func rewriteLinks(docPath, line string) string {
 }
 
 func resolveLink(docPath, target string) string {
+	for _, legacy := range []string{"https://weknora.weixin.qq.com/docs/", "http://weknora.weixin.qq.com/docs/"} {
+		if strings.HasPrefix(target, legacy) {
+			return PublicBaseURL + strings.TrimPrefix(target, legacy)
+		}
+	}
 	switch {
+	case strings.HasPrefix(target, PublicBaseURL):
+		return target
 	case strings.HasPrefix(target, "http://"), strings.HasPrefix(target, "https://"),
 		strings.HasPrefix(target, "mailto:"):
 		return target
 	case strings.HasPrefix(target, "#"):
 		return PublicBaseURL + docPath + target
 	case strings.HasPrefix(target, "/"):
-		return PublicBaseURL + strings.TrimPrefix(target, "/")
+		return PublicBaseURL + strings.TrimPrefix(strings.TrimPrefix(target, "/"), "docs/")
 	}
 	file, anchor, _ := strings.Cut(target, "#")
 	resolved := path.Clean(path.Join(path.Dir(docPath), strings.TrimSuffix(file, ".md")))

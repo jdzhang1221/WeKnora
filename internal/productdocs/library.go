@@ -208,9 +208,13 @@ func inCategory(d *Doc, category string) bool {
 func normalizeRef(ref string) (string, string) {
 	ref = strings.TrimSpace(ref)
 	ref, anchor, _ := strings.Cut(ref, "#")
-	ref = strings.TrimPrefix(ref, PublicBaseURL)
-	ref = strings.TrimPrefix(ref, "http://"+strings.TrimPrefix(PublicBaseURL, "https://"))
+	// Accept links copied from this deployment as well as legacy upstream
+	// documentation links. Only their path is resolved; no URL is fetched.
+	if u, err := url.Parse(ref); err == nil && u.Host != "" {
+		ref = u.Path
+	}
 	ref = strings.TrimPrefix(ref, "/")
+	ref = strings.TrimPrefix(ref, "help/")
 	ref = strings.TrimPrefix(ref, "docs/")
 	ref = strings.TrimSuffix(strings.TrimSuffix(ref, "/"), ".md")
 	ref = strings.TrimSuffix(ref, ".html")

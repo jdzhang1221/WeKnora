@@ -680,7 +680,7 @@ export default {
       docsHint: 'Installation and complete command reference',
       quickstart: 'Quick start',
       installTitle: 'Install the CLI',
-      installDesc: 'Build from source with Git and Go 1.26+. This macOS / Linux example updates PATH for the current terminal only. For regular use, place the binary in a directory on PATH.',
+      installDesc: 'Use the CLI supplied with your deployment. Place the executable on PATH, then verify it below. The compatible command name remains weknora.',
       connectTitle: 'Connect to this server',
       connectDesc: 'Create and activate a profile named weknora, then sign in with your email and password. If that profile already exists, choose another name and update the MCP example to match.',
       verifyTitle: 'Verify the connection',

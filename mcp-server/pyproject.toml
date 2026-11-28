@@ -3,9 +3,9 @@ requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tencent-weknora-mcp"
+name = "shunio-mcp"
 version = "1.1.1"
-description = "WeKnora MCP Server - Model Context Protocol server for WeKnora API"
+description = "Shunio MCP Server - Model Context Protocol server for Shunio API"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [
@@ -58,6 +58,8 @@ Repository = "https://github.com/Tencent/WeKnora/tree/main/mcp-server"
 Changelog = "https://github.com/Tencent/WeKnora/blob/main/mcp-server/CHANGELOG.md"
 
 [project.scripts]
+shunio-mcp-server = "main:sync_main"
+shunio-server = "run_server:main"
 weknora-mcp-server = "main:sync_main"
 weknora-server = "run_server:main"
 

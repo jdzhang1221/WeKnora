@@ -177,7 +177,7 @@ export default {
       docsHint: '安装说明与完整命令参考',
       quickstart: '快速开始',
       installTitle: '安装 CLI',
-      installDesc: '目前支持源码构建，需要 Git 和 Go 1.26+。以下示例适用于 macOS / Linux，PATH 设置仅在当前终端生效；长期使用请将二进制放入 PATH 目录。',
+      installDesc: '请使用交付方提供的 CLI，将可执行文件放入 PATH 目录后验证安装。当前保留兼容命令名 weknora。',
       connectTitle: '连接当前服务',
       connectDesc: '创建并启用名为 weknora 的连接配置，然后使用邮箱和密码登录。如果已有同名配置，请更换名称，并同步修改 MCP 示例中的配置名。',
       verifyTitle: '验证连接',

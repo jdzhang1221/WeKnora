@@ -3,7 +3,7 @@
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
             <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" src="@/assets/img/weknora.png" alt="">
+                <img class="logo" :src="BRAND.logo" :alt="BRAND.displayName">
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
@@ -222,6 +222,7 @@
 </template>
 
 <script setup lang="ts">
+import { BRAND } from '@/config/brand'
 import { storeToRefs } from 'pinia';
 import { onMounted, onUnmounted, watch, computed, ref, h, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -1403,8 +1404,10 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         overflow: hidden;
 
         .logo {
-            width: 108px;
-            height: auto;
+            width: 144px;
+            max-width: 100%;
+            height: 28px;
+            object-fit: cover;
         }
 
         .lite-badge {
@@ -2019,9 +2022,9 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// Dark mode: invert dark logo to light
+// Keep the customer blue logo legible on the dark sidebar.
 html[theme-mode="dark"] .aside_box .logo_box .logo {
-    filter: invert(1) hue-rotate(180deg);
+    filter: brightness(1.35);
 }
 
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见

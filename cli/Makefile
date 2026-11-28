@@ -8,7 +8,7 @@
 #   make tidy          go mod tidy
 #   make clean         remove ./bin
 
-BINARY      := weknora
+BINARY      ?= weknora
 BUILD_DIR   := bin
 PKG         := github.com/Tencent/WeKnora/cli
 

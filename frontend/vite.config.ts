@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 import { resolve, dirname } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { copyPdfJsAssets } from './scripts/copy-pdfjs-wasm.mjs'
 import { createRequire } from 'node:module'
@@ -29,6 +29,28 @@ function resolveFrontendCommit(): string {
 }
 
 const FRONTEND_COMMIT = resolveFrontendCommit()
+
+/** Publish the customer SDK name while retaining the original SDK URL for integrations. */
+function customerWidgetAlias(): Plugin {
+  return {
+    name: 'shunio-widget-alias',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url?.split('?')[0] === '/shunio-widget.js') {
+          req.url = req.url.replace('/shunio-widget.js', '/weknora-widget.js')
+        }
+        next()
+      })
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'shunio-widget.js',
+        source: readFileSync(resolve(__dirname, 'public/weknora-widget.js'), 'utf8'),
+      })
+    },
+  }
+}
 
 /** Dev parity with nginx: serve embed.html for /embed/:channelId (not the main SPA). */
 function embedHtmlDevFallback(): Plugin {
@@ -142,6 +164,7 @@ export default defineConfig({
     vue(),
     vueJsx(),
     embedHtmlDevFallback(),
+    customerWidgetAlias(),
     pdfJsAssets(),
   ],
   resolve: {
@@ -156,6 +179,11 @@ export default defineConfig({
     host: true,
     // 代理配置，用于开发环境
     proxy: {
+      '/help': {
+        target: DEV_PROXY_TARGET,
+        changeOrigin: true,
+        secure: false,
+      },
       '/mcp/': {
         target: DEV_PROXY_TARGET,
         changeOrigin: true,

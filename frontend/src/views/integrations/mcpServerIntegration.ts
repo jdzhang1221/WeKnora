@@ -1,3 +1,5 @@
+import { BRAND } from '../../config/brand.ts'
+
 /**
  * Pure helpers for the "WeKnora as MCP server" integration page. Kept free
  * of Vue so the snippet builders can be unit-tested with node:test.
@@ -26,9 +28,9 @@ export function mcpServerKey(name: string, id = ''): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-  if (slug) return `weknora-${slug}`
+  if (slug) return `${BRAND.slug}-${slug}`
   const idSlug = (id || '').replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()
-  return idSlug ? `weknora-${idSlug}` : 'weknora'
+  return idSlug ? `${BRAND.slug}-${idSlug}` : BRAND.slug
 }
 
 /** Cursor-compatible JSON for a native Streamable HTTP connection. Other clients use their own setup format. */

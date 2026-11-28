@@ -680,7 +680,7 @@ export default {
       docsHint: 'インストール手順と完全なコマンドリファレンス',
       quickstart: 'クイックスタート',
       installTitle: 'CLIをインストール',
-      installDesc: 'GitとGo 1.26以上を使ってソースからビルドします。このmacOS / Linuxの例ではPATHの設定は現在のターミナルでのみ有効です。継続的に使う場合は、バイナリをPATH上のディレクトリに配置してください。',
+      installDesc: '導入時に提供された CLI を使用してください。実行ファイルを PATH に配置し、以下で確認します。互換性のためコマンド名 weknora を維持します。',
       connectTitle: 'このサーバに接続',
       connectDesc: 'weknoraという名前のプロファイルを作成して有効化し、メールアドレスとパスワードでサインインします。同名のプロファイルが既にある場合は別の名前を選び、MCPの例もそれに合わせて変更してください。',
       verifyTitle: '接続を確認',
