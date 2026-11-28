@@ -17,7 +17,23 @@ RUN if [ -n "$APK_MIRROR_ARG" ]; then \
     rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo CARGO_BUILD_JOBS=2
 ENV PATH=/usr/local/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+ARG NPM_REGISTRY=
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY:-https://registry.npmjs.org}
+ARG RUST_MIRROR=
+ENV RUSTUP_DIST_SERVER=${RUST_MIRROR:-https://static.rust-lang.org} \
+    RUSTUP_UPDATE_ROOT=${RUST_MIRROR:-https://static.rust-lang.org}/rustup
+RUN set -eu; \
+    installer=https://sh.rustup.rs; \
+    if [ -n "$RUST_MIRROR" ]; then \
+        mirror="${RUST_MIRROR%/}"; \
+        installer="$mirror/rustup-init.sh"; \
+        export RUSTUP_DIST_SERVER="$mirror" RUSTUP_UPDATE_ROOT="$mirror/rustup"; \
+        mkdir -p "$CARGO_HOME"; \
+        printf '[source.crates-io]\nreplace-with = "shunio-mirror"\n[source.shunio-mirror]\nregistry = "sparse+%s/index/"\n' "$mirror" > "$CARGO_HOME/config.toml"; \
+    fi; \
+    curl --proto '=https' --tlsv1.2 -fsSL "$installer" -o /tmp/shunio-rustup-init.sh; \
+    sh /tmp/shunio-rustup-init.sh -y --profile minimal --default-toolchain stable; \
+    rm -f /tmp/shunio-rustup-init.sh
 COPY scripts/build_browserskill.sh scripts/browserskill-release.json ./scripts/
 ARG TARGETOS
 ARG TARGETARCH
@@ -71,12 +87,25 @@ COPY scripts/build-anydoc-lib.sh scripts/build-anydoc-lib.sh
 ARG WITH_ANYDOC=1
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
+ARG RUST_MIRROR=
+ENV RUSTUP_DIST_SERVER=${RUST_MIRROR:-https://static.rust-lang.org} \
+    RUSTUP_UPDATE_ROOT=${RUST_MIRROR:-https://static.rust-lang.org}/rustup
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/third_party/anydoc-go/target \
     if [ "$WITH_ANYDOC" = "1" ]; then \
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain stable && \
+        set -eu; \
+        installer=https://sh.rustup.rs; \
+        if [ -n "$RUST_MIRROR" ]; then \
+            mirror="${RUST_MIRROR%/}"; \
+            installer="$mirror/rustup-init.sh"; \
+            export RUSTUP_DIST_SERVER="$mirror" RUSTUP_UPDATE_ROOT="$mirror/rustup"; \
+            mkdir -p "$CARGO_HOME"; \
+            printf '[source.crates-io]\nreplace-with = "shunio-mirror"\n[source.shunio-mirror]\nregistry = "sparse+%s/index/"\n' "$mirror" > "$CARGO_HOME/config.toml"; \
+        fi; \
+        curl --proto '=https' --tlsv1.2 -fsSL "$installer" -o /tmp/shunio-rustup-init.sh; \
+        sh /tmp/shunio-rustup-init.sh -y --profile minimal --default-toolchain stable; \
+        rm -f /tmp/shunio-rustup-init.sh; \
         ./scripts/build-anydoc-lib.sh; \
     fi
 
@@ -119,6 +148,11 @@ FROM debian:12.12-slim
 WORKDIR /app
 
 ARG APK_MIRROR_ARG
+ARG NPM_REGISTRY=
+ARG PYTHON_INDEX_URL=
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY:-https://registry.npmjs.org} \
+    PIP_INDEX_URL=${PYTHON_INDEX_URL:-https://pypi.org/simple} \
+    UV_DEFAULT_INDEX=${PYTHON_INDEX_URL:-https://pypi.org/simple}
 
 # Pairing derives the gateway URL from the user's page origin by default.
 ENV BROWSERSKILL_BINARY=/opt/weknora/browserskill/bsk \
@@ -155,10 +189,18 @@ RUN if [ -n "$APK_MIRROR_ARG" ]; then \
         ffmpeg qpdf && \
     python3 -m pip install --break-system-packages --upgrade pip setuptools wheel && \
     mkdir -p /home/appuser/.local/bin && \
-    curl -LsSf https://astral.sh/uv/install.sh | CARGO_HOME=/home/appuser/.cargo UV_INSTALL_DIR=/home/appuser/.local/bin sh && \
+    if [ -n "$PYTHON_INDEX_URL" ]; then \
+        python3 -m pip install --break-system-packages --no-cache-dir --prefix=/home/appuser/.local 'uv==0.12.4'; \
+    else \
+        curl --proto '=https' --tlsv1.2 -fsSL https://astral.sh/uv/install.sh -o /tmp/shunio-uv-install.sh && \
+        CARGO_HOME=/home/appuser/.cargo UV_INSTALL_DIR=/home/appuser/.local/bin sh /tmp/shunio-uv-install.sh && \
+        rm -f /tmp/shunio-uv-install.sh; \
+    fi && \
     chown -R appuser:appuser /home/appuser && \
+    test -x /home/appuser/.local/bin/uvx && \
     ln -sf /home/appuser/.local/bin/uvx /usr/local/bin/uvx && \
     chmod +x /usr/local/bin/uvx && \
+    /usr/local/bin/uvx --version && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 clean && \
     rm -rf /var/lib/apt/lists/*
 

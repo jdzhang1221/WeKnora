@@ -65,8 +65,26 @@ RUN if [ -z "$TARGETARCH" ]; then \
 
 # 复制依赖文件
 COPY docreader/pyproject.toml docreader/uv.lock ./
-RUN pip install uv --break-system-packages && \
-    python -m uv sync --locked --no-dev
+# Optional Python package mirror, e.g. https://pypi.tuna.tsinghua.edu.cn/simple.
+# uv sync follows registry artifact URLs recorded in uv.lock. For a custom
+# index, export the same pins/hashes and let pip sync select those artifacts
+# from that index instead. Neither path edits uv.lock or changes runtime pins.
+# Direct URL/git dependencies, if added later, keep their original sources;
+# PYTHON_INDEX_URL only changes package-index downloads, not every network fetch.
+ARG PYTHON_INDEX_URL=""
+ENV PIP_INDEX_URL=${PYTHON_INDEX_URL:-https://pypi.org/simple} \
+    UV_INDEX_URL=${PYTHON_INDEX_URL:-https://pypi.org/simple}
+RUN python -m pip install --no-cache-dir "uv==0.12.4" --break-system-packages && \
+    if [ -n "$PYTHON_INDEX_URL" ]; then \
+        python -m uv export --frozen --no-dev --no-emit-project \
+            --format requirements.txt --output-file /tmp/docreader-requirements.txt && \
+        python -m uv venv --python /usr/local/bin/python3.10 /app/.venv && \
+        python -m uv pip sync --python /app/.venv/bin/python --require-hashes \
+            --index-url "$PYTHON_INDEX_URL" /tmp/docreader-requirements.txt && \
+        rm /tmp/docreader-requirements.txt; \
+    else \
+        python -m uv sync --locked --no-dev; \
+    fi
 
 # 复制源代码和生成脚本
 COPY docreader docreader
@@ -84,6 +102,12 @@ FROM python:3.10.18-bookworm AS runner
 ARG VERSION_ARG=unknown
 ARG COMMIT_ID_ARG=unknown
 ENV DOCREADER_VERSION=${VERSION_ARG} DOCREADER_COMMIT_ID=${COMMIT_ID_ARG}
+
+# Keep runtime pip/uv index selection consistent with the builder. Browser
+# downloads below have their own PLAYWRIGHT_* settings and are not PyPI traffic.
+ARG PYTHON_INDEX_URL=""
+ENV PIP_INDEX_URL=${PYTHON_INDEX_URL:-https://pypi.org/simple} \
+    UV_INDEX_URL=${PYTHON_INDEX_URL:-https://pypi.org/simple}
 
 ARG APT_MIRROR=""
 RUN if [ -n "$APT_MIRROR" ]; then \

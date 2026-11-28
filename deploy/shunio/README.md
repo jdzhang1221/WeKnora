@@ -175,3 +175,27 @@ sudo ./shunio sandbox-inventory \
 `--use-local-dependencies` 仅使用本机已存在的六项精确运行依赖标签；构建前就检查全部 `linux/amd64` 和有效 RepoDigest。缺镜像、架构错误或缺摘要直接失败，不静默联网拉取或退回其他版本；仍生成客户发布别名并记录本次实际 ID、RepoDigest 和 `used_local_cache`。该选项不表示四个自建镜像的 FROM 无需下载。未启用此选项时，依赖拉取行为保持不变。
 
 Debian 软件包源下载不稳定时，可额外加 `--apt-mirror mirrors.ustc.edu.cn`（或另一个经审核、提供 `/debian` 与 `/debian-security` 的镜像 HOST[:PORT]）。该参数只影响镜像构建：app/sandbox 收到 `APK_MIRROR_ARG=HOST`，docreader 收到 `APT_MIRROR=http://HOST`，frontend 不传此参数。manifest 的 `build_options.apt_mirror` 记录本次来源；默认不指定时保留 Dockerfile 原源。即使下载使用 HTTP，APT 仍验证 Debian 官方签名和软件包哈希；不关闭 GPG 校验，不使用 trusted=yes 或允许未认证软件包。镜像站只能提供原始已签名仓库，不应替换其信任密钥。
+
+## 10. 国内软件源与前端镜像显式复用
+
+可选的构建下载参数如下，未指定时保持 Dockerfile 默认；URL 必须 HTTPS、无账户/密码/换行/query，Go 仅支持单代理而非逗号或 `direct` 回退表达式。所有选项写入 manifest，不从本机环境偷取凭据。
+
+| 参数 | 分派 |
+| --- | --- |
+| `--npm-registry https://registry.npmmirror.com` | frontend 的 `NPM_REGISTRY`；app/sandbox 的 `NPM_REGISTRY` |
+| `--python-index-url https://pypi.tuna.tsinghua.edu.cn/simple` | app/docreader/sandbox 的 `PYTHON_INDEX_URL` |
+| `--goproxy https://goproxy.cn` | app/sandbox CLI 的 `GOPROXY_ARG` |
+| `--rust-mirror https://rsproxy.cn` | app 的 `RUST_MIRROR`，仅 origin，不含路径 |
+
+这些参数不更改锁定包版本与哈希；Dockerfile 需使用对应构建参数。GitHub 源码/Release、ghcr 镜像、Playwright 浏览器、SheetJS 显式 tarball 等不是 npm/PyPI 普通索引下载，仍按各自验证过的路径处理，不能把所有URL无条件换成一个代理。UV 锁文件固定的分发URL也不能仅凭设置索引就假定已改源，实际下载和导入烟测需留证。
+
+为了避免只修改部署工具/下载源后重编译前端，可同时显式提供：
+
+- `--reuse-frontend-from-revision <可信原构建提交SHA>`
+- `--reuse-frontend-image-id <可信原镜像完整sha256:ImageID>`
+
+例如本次已完成前端来自 `179c4d21f`，需要维护者根据原构建记录和 `docker image inspect` 确认完整提交、Image ID、版本标签与架构后填入两参数。工具只复用固定客户标签当前指向的同一个精确 ID；标签被覆盖、缺来源标签、源提交不存在、架构错误都会失败，不自动跳过检查。
+
+复用验证比较原提交与本次提交的完整 `frontend` Git 树，包含代码、资源、package-lock、Dockerfile、`.dockerignore`；任何前端运行内容变化都拒绝。除 revision 元数据、npm 下载源和 Node 构建内存这几个明确不影响运行行为的参数外，其他运行 buildarg 必须与镜像 provenance 完全一致；例如新增/改变 `VITE_BASE_PATH` 不能复用。源码里的默认 `VITE_BASE_PATH`、`VITE_IS_DOCKER` 也包含在 Dockerfile 树比较中。没有 runtime-build-args 标签的早期可信工具产物只接受无额外运行参数的默认配置，不能借此复用任意手工 buildarg 产物。
+
+复用不会 build 前端、不会 retag 或伪造 revision；原 `VITE_FRONTEND_COMMIT` 保留真实原提交。manifest 顶层 `source_commit` 是本次打包提交，每个自建镜像另外记录真实 `source_revision`、`source_tree_hash` 和 `reused`（前端为其独立目录树，其余为构建提交的源码根树）。前端可以真实记录旧提交179，后端和打包工具记录新的修复提交。仅修改部署工具或与前端无关的源配置不能据此伪称前端是新提交重新构建的。

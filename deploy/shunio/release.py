@@ -158,17 +158,83 @@ def dependency_image(source, use_local=False):
     return inspected, valid[0]
 
 
+
+def validate_https_url(value, option, origin_only=False):
+    parsed = urlsplit(value)
+    try:
+        port = parsed.port
+    except ValueError:
+        fail(f'{option}: invalid HTTPS port')
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+            or parsed.query or parsed.fragment or any(c in value for c in '\r\n,|')
+            or (origin_only and parsed.path not in ('', '/'))):
+        fail(f'{option} requires an HTTPS URL without credentials, query or proxy fallback syntax')
+    validate_registry_host(parsed.hostname + (f':{port}' if port else ''), option)
+    return value.rstrip('/')
+
+def frontend_arguments(commit, npm_registry=None):
+    args = {'VITE_FRONTEND_COMMIT': commit[:12]}
+    if npm_registry:
+        args['NPM_REGISTRY'] = npm_registry
+    return args
+
+def frontend_runtime_arguments(arguments):
+    # These arguments affect download transport/resources or revision metadata,
+    # not generated product behavior. Every other override must match provenance.
+    return {key: value for key, value in arguments.items()
+            if key not in ('VITE_FRONTEND_COMMIT', 'NPM_REGISTRY', 'NODE_MAX_OLD_SPACE_SIZE')}
+
+def verified_frontend_reuse(root, requested_revision, requested_image_id, current_tree, build_arguments):
+    if not re.fullmatch(r'[a-fA-F0-9]{7,40}', requested_revision):
+        fail('Frontend reuse revision must be an explicit commit SHA (7-40 hex characters)')
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', requested_image_id):
+        fail('Frontend reuse requires the complete sha256 Image ID, not a mutable tag')
+    revision = output(['git', '-C', root, 'rev-parse', '--verify', requested_revision + '^{commit}'])
+    ref = f'shunio/frontend:{VERSION}'
+    image = inspect_image(ref)  # Includes mandatory linux/amd64 check.
+    if image['Id'] != requested_image_id:
+        fail('Frontend reuse Image ID does not match the explicitly trusted image')
+    labels = image.get('Config', {}).get('Labels') or {}
+    if labels.get('org.opencontainers.image.revision') != revision:
+        fail('Frontend reuse image revision label does not match the requested source commit')
+    if labels.get('org.opencontainers.image.version') != VERSION:
+        fail('Frontend reuse image version label does not match this customer release')
+    source_tree = output(['git', '-C', root, 'rev-parse', revision + ':frontend'])
+    if source_tree != current_tree:
+        fail('Frontend source tree changed: runtime code/assets/lockfile/Dockerfile differences prohibit reuse')
+    try:
+        previous_runtime_args = json.loads(labels.get('io.shunio.frontend.runtime-build-args', '{}'))
+    except (ValueError, TypeError):
+        fail('Frontend reuse runtime build argument provenance is invalid')
+    if previous_runtime_args != frontend_runtime_arguments(build_arguments):
+        fail('Frontend runtime build arguments differ; reuse is prohibited')
+    return {'kind': 'custom', 'role': 'frontend', 'ref': ref, 'id': image['Id'],
+            'source_revision': revision, 'source_tree_hash': source_tree, 'reused': True}
+
+
 def build(args):
     if sys.version_info < (3, 12):
         fail('Building/exporting requires Python 3.12+ for safe git archive extraction; customer runtime tools require 3.9+')
     mirror = validate_registry_host(args.dockerhub_mirror) if args.dockerhub_mirror else None
     apt_mirror = validate_registry_host(args.apt_mirror, '--apt-mirror') if args.apt_mirror else None
+    url_options = {}
+    for key in ['npm_registry', 'python_index_url', 'goproxy', 'rust_mirror']:
+        value = getattr(args, key, None)
+        url_options[key] = validate_https_url(value, '--' + key.replace('_', '-'), key == 'rust_mirror') if value else None
+    reuse_revision = getattr(args, 'reuse_frontend_from_revision', None)
+    reuse_image_id = getattr(args, 'reuse_frontend_image_id', None)
+    if bool(reuse_revision) != bool(reuse_image_id):
+        fail('--reuse-frontend-from-revision and --reuse-frontend-image-id must be provided together')
     root = HERE.parents[1]
     if not (root / '.git').exists():
         fail('build must run from the source checkout')
     if output(['git', '-C', root, 'status', '--porcelain', '--untracked-files=all']):
         fail('Build requires a committed, clean checkout; no local business files or secrets are copied')
     commit = output(['git', '-C', root, 'rev-parse', 'HEAD'])
+    source_tree = output(['git', '-C', root, 'rev-parse', commit + '^{tree}'])
+    frontend_tree = output(['git', '-C', root, 'rev-parse', commit + ':frontend'])
+    front_args = frontend_arguments(commit, url_options['npm_registry'])
+    reused_frontend = verified_frontend_reuse(root, reuse_revision, reuse_image_id, frontend_tree, front_args) if reuse_revision else None
     dest = Path(args.output).expanduser().resolve()
     if dest.exists():
         fail('Output must be a new directory; existing releases are never overwritten')
@@ -212,12 +278,17 @@ def build(args):
                 dockerfile.write_text(rewrite_dockerhub_from(dockerfile.read_text(), mirror))
         timestamp = datetime.now(timezone.utc).isoformat()
         for name, dockerfile, cwd, extra_args in definitions:
+            if name == 'frontend' and reused_frontend:
+                records.append(reused_frontend)
+                continue
             ref = f'shunio/{name}:{VERSION}'
             command = ['docker', 'buildx', 'build', '--platform', 'linux/amd64', '--load',
                        '-f', dockerfile, '-t', ref, '--label', f'org.opencontainers.image.revision={commit}',
                        '--label', f'org.opencontainers.image.version={VERSION}', *extra_args]
             if name == 'frontend':
-                command += ['--build-arg', f'VITE_FRONTEND_COMMIT={commit[:12]}']
+                for key, value in front_args.items():
+                    command += ['--build-arg', f'{key}={value}']
+                command += ['--label', 'io.shunio.frontend.runtime-build-args=' + json.dumps(frontend_runtime_arguments(front_args), sort_keys=True)]
             else:
                 command += ['--build-arg', f'VERSION_ARG={VERSION}', '--build-arg', f'COMMIT_ID_ARG={commit}']
                 if name in ('app', 'docreader'):
@@ -227,8 +298,17 @@ def build(args):
                     command += ['--build-arg', f'APK_MIRROR_ARG={apt_mirror}']
                 elif name == 'docreader':
                     command += ['--build-arg', f'APT_MIRROR=http://{apt_mirror}']
+            if name in ('app', 'sandbox') and url_options['npm_registry']:
+                command += ['--build-arg', 'NPM_REGISTRY=' + url_options['npm_registry']]
+            if name in ('app', 'sandbox', 'docreader') and url_options['python_index_url']:
+                command += ['--build-arg', 'PYTHON_INDEX_URL=' + url_options['python_index_url']]
+            if name in ('app', 'sandbox') and url_options['goproxy']:
+                command += ['--build-arg', 'GOPROXY_ARG=' + url_options['goproxy']]
+            if name == 'app' and url_options['rust_mirror']:
+                command += ['--build-arg', 'RUST_MIRROR=' + url_options['rust_mirror']]
             run([*command, cwd])
-            records.append({'kind': 'custom', 'role': name, 'ref': ref, 'id': inspect_image(ref)['Id']})
+            records.append({'kind': 'custom', 'role': name, 'ref': ref, 'id': inspect_image(ref)['Id'],
+                'source_revision': commit, 'source_tree_hash': frontend_tree if name == 'frontend' else source_tree, 'reused': False})
         for variable, source in DEPENDENCIES.items():
             inspected, resolved_digest = local_dependencies[source] if args.use_local_dependencies else dependency_image(source)
             alias = f'shunio/dependency-{variable.lower().removesuffix("_image").replace("_", "-")}:{VERSION}'
@@ -265,7 +345,9 @@ def build(args):
         (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
         (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
             'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
-            'build_options': {'dockerhub_mirror': mirror, 'apt_mirror': apt_mirror, 'use_local_dependencies': args.use_local_dependencies},
+            'build_options': {'dockerhub_mirror': mirror, 'apt_mirror': apt_mirror, 'use_local_dependencies': args.use_local_dependencies,
+                **url_options, 'reuse_frontend_from_revision': reused_frontend['source_revision'] if reused_frontend else None,
+                'reuse_frontend_image_id': reused_frontend['id'] if reused_frontend else None},
             'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
         run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
         checksums(dest)
@@ -492,6 +574,12 @@ def main():
     p.add_argument('--with-cli', action='store_true', help='Extract Linux amd64 CLI from app image into package/bin; no extra image')
     p.add_argument('--dockerhub-mirror', help='Optional public Docker Hub build FROM mirror HOST[:PORT]; source files stay unchanged')
     p.add_argument('--apt-mirror', help='Optional Debian build mirror HOST[:PORT], without protocol/path/credentials; no signature checks disabled')
+    p.add_argument('--npm-registry', help='Optional credential-free HTTPS npm registry')
+    p.add_argument('--python-index-url', help='Optional credential-free HTTPS Python simple index')
+    p.add_argument('--goproxy', help='Optional single HTTPS Go module proxy, without comma/direct fallback')
+    p.add_argument('--rust-mirror', help='Optional credential-free HTTPS Rust mirror origin')
+    p.add_argument('--reuse-frontend-from-revision', help='Explicit trusted prior frontend commit SHA; requires exact image ID and unchanged source tree/runtime args')
+    p.add_argument('--reuse-frontend-image-id', help='Complete trusted sha256 Image ID; must accompany reuse revision')
     p.add_argument('--use-local-dependencies', action='store_true', help='Do not pull the six runtime dependencies; require all exact local tags, amd64 and RepoDigests')
     p.set_defaults(func=build)
     for name, function in [('verify', lambda a: verify(Path(a.directory))), ('inspect', inspect_release),

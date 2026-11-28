@@ -115,7 +115,8 @@ class ReleaseSafetyTests(unittest.TestCase):
             with self.subTest(apt_mirror=apt_mirror):
                 destination = self.directory / ('release-mirror' if apt_mirror else 'release-default')
                 args = argparse.Namespace(output=str(destination), skill_images=None, with_cli=False,
-                    dockerhub_mirror=None, apt_mirror=apt_mirror, use_local_dependencies=True)
+                    dockerhub_mirror=None, apt_mirror=apt_mirror, use_local_dependencies=True,
+                    npm_registry='https://registry.npmmirror.com' if apt_mirror else None)
                 calls = []
                 def fake_run(command, **kwargs):
                     calls.append(command)
@@ -131,7 +132,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                     if command[:3] == ['docker','image','save']:
                         Path(command[command.index('-o') + 1]).write_bytes(b'offline-image-fixture')
                 image = {'Id':'sha256:fixture', 'Os':'linux', 'Architecture':'amd64'}
-                with patch.object(release, 'output', side_effect=['', 'a' * 40]), \
+                with patch.object(release, 'output', side_effect=['', 'a' * 40, 'c' * 40, 'd' * 40]), \
                      patch.object(release, 'run', side_effect=fake_run), \
                      patch.object(release, 'inspect_image', return_value=image), \
                      patch.object(release, 'dependency_image', return_value=(image, 'example@sha256:' + 'b' * 64)):
@@ -141,6 +142,8 @@ class ReleaseSafetyTests(unittest.TestCase):
                 for command in builds:
                     role = command[command.index('-t') + 1].split('/')[1].split(':')[0]
                     sent = [command[n + 1] for n, value in enumerate(command) if value == '--build-arg']
+                    if role == 'frontend' and apt_mirror:
+                        self.assertIn('NPM_REGISTRY=https://registry.npmmirror.com', sent)
                     if not apt_mirror or role == 'frontend':
                         self.assertFalse(any('MIRROR' in value for value in sent))
                     elif role in ['app','sandbox']:
@@ -152,6 +155,112 @@ class ReleaseSafetyTests(unittest.TestCase):
                 self.assertEqual(manifest['build_options']['apt_mirror'], apt_mirror.lower() if apt_mirror else None)
                 self.assertEqual(manifest['source_commit'], 'a' * 40)
                 self.assertEqual(manifest['base_image_count'], 10)
+
+    def test_https_build_sources_reject_credentials_and_proxy_injection(self):
+        self.assertEqual(release.validate_https_url('https://registry.example/simple/', '--python-index-url'), 'https://registry.example/simple')
+        for value in ['http://registry.example', 'https://user:secret@registry.example',
+                      'https://registry.example?token=secret', 'https://proxy.example,direct',
+                      'https://proxy.example|direct']:
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                release.validate_https_url(value, '--goproxy')
+        with self.assertRaises(RuntimeError):
+            release.validate_https_url('https://rust.example/subpath', '--rust-mirror', True)
+
+    def _trusted_frontend(self):
+        return {'Id':'sha256:' + 'e' * 64, 'Os':'linux', 'Architecture':'amd64',
+            'Config':{'Labels':{'org.opencontainers.image.revision':'b' * 40,
+                              'org.opencontainers.image.version':release.VERSION}}}
+
+    def test_frontend_reuse_rejects_wrong_id_revision_tree_and_runtime_args(self):
+        cases = [('wrong-id', 'sha256:' + 'f' * 64, 'b' * 40, 'd' * 40, {}),
+                 ('wrong-revision', 'sha256:' + 'e' * 64, 'c' * 40, 'd' * 40, {}),
+                 ('wrong-tree', 'sha256:' + 'e' * 64, 'b' * 40, 'c' * 40, {}),
+                 ('runtime-args', 'sha256:' + 'e' * 64, 'b' * 40, 'd' * 40, {'VITE_BASE_PATH':'/changed'})]
+        for name, image_id, label_revision, old_tree, runtime_args in cases:
+            with self.subTest(case=name):
+                image = self._trusted_frontend()
+                image['Config']['Labels']['org.opencontainers.image.revision'] = label_revision
+                with patch.object(release, 'inspect_image', return_value=image), \
+                     patch.object(release, 'output', side_effect=['b' * 40, old_tree]):
+                    with self.assertRaises(RuntimeError):
+                        release.verified_frontend_reuse(HERE, 'b' * 12, image_id, 'd' * 40, runtime_args)
+
+    @unittest.skipIf(sys.version_info < (3, 12), 'Build archive safety requires Python 3.12+')
+    def test_frontend_reuse_requires_both_explicit_flags(self):
+        args = argparse.Namespace(dockerhub_mirror=None, apt_mirror=None,
+            reuse_frontend_from_revision='b' * 12, reuse_frontend_image_id=None)
+        with patch.object(release, 'run') as mutation, patch.object(release, 'output') as query:
+            with self.assertRaisesRegex(RuntimeError, 'provided together'):
+                release.build(args)
+            mutation.assert_not_called()
+            query.assert_not_called()
+
+    def test_frontend_reuse_rejects_arm_image_before_any_build(self):
+        image = self._trusted_frontend()
+        image['Architecture'] = 'arm64'
+        with patch.object(release, 'output', side_effect=['b' * 40, json.dumps([image])]), \
+             patch.object(release, 'run') as mutation:
+            with self.assertRaisesRegex(RuntimeError, 'linux/amd64'):
+                release.verified_frontend_reuse(HERE, 'b' * 12, image['Id'], 'd' * 40, {})
+            mutation.assert_not_called()
+
+    @unittest.skipIf(sys.version_info < (3, 12), 'Build archive safety requires Python 3.12+')
+    def test_reuse_skips_frontend_build_and_keeps_true_per_image_revision(self):
+        dest = self.directory / 'release-reused'
+        args = argparse.Namespace(output=str(dest), skill_images=None, with_cli=False,
+            dockerhub_mirror=None, apt_mirror=None, use_local_dependencies=True,
+            npm_registry='https://registry.npmmirror.com', python_index_url='https://pypi.example/simple',
+            goproxy='https://goproxy.example', rust_mirror='https://rust.example',
+            reuse_frontend_from_revision='b' * 12, reuse_frontend_image_id='sha256:' + 'e' * 64)
+        calls = []
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command[0] == 'git':
+                archive = Path(command[command.index('-o') + 1])
+                with tarfile.open(archive, 'w') as bundle:
+                    for name in ['compose.yml','customer.env.example','release.py','shunio','README.md']:
+                        bundle.add(HERE / name, arcname='deploy/shunio/' + name)
+                    config = b'server: {}\n'
+                    item = tarfile.TarInfo('config/config.yaml')
+                    item.size = len(config)
+                    bundle.addfile(item, io.BytesIO(config))
+            if command[:3] == ['docker','image','save']:
+                Path(command[command.index('-o') + 1]).write_bytes(b'offline-image-fixture')
+        image = self._trusted_frontend()
+        with patch.object(release, 'output', side_effect=['','a'*40,'c'*40,'d'*40,'b'*40,'d'*40]), \
+             patch.object(release, 'run', side_effect=fake_run), \
+             patch.object(release, 'inspect_image', return_value=image), \
+             patch.object(release, 'dependency_image', return_value=(image, 'example@sha256:' + 'f' * 64)):
+            release.build(args)
+        builds = [command for command in calls if command[:3] == ['docker','buildx','build']]
+        self.assertEqual(len(builds), 3)
+        for command in builds:
+            role = command[command.index('-t') + 1].split('/')[1].split(':')[0]
+            self.assertNotEqual(role, 'frontend')
+            sent = [command[n+1] for n, value in enumerate(command) if value == '--build-arg']
+            self.assertIn('PYTHON_INDEX_URL=https://pypi.example/simple', sent)
+            if role in ['app','sandbox']:
+                self.assertIn('NPM_REGISTRY=https://registry.npmmirror.com', sent)
+            if role in ['app','sandbox']:
+                self.assertIn('GOPROXY_ARG=https://goproxy.example', sent)
+            if role == 'app':
+                self.assertIn('RUST_MIRROR=https://rust.example', sent)
+        self.assertFalse(any(command[:2] == ['docker','tag'] and any('shunio/frontend:' in str(value) for value in command) for command in calls))
+        manifest = json.loads((dest / 'manifest.json').read_text())
+        self.assertEqual(manifest['source_commit'], 'a' * 40)
+        front = next(image for image in manifest['images'] if image.get('role') == 'frontend')
+        self.assertTrue(front['reused'])
+        self.assertEqual(front['source_revision'], 'b' * 40)
+        self.assertEqual(front['source_tree_hash'], 'd' * 40)
+        for item in manifest['images']:
+            if item['kind'] == 'custom' and item['role'] != 'frontend':
+                self.assertEqual(item['source_revision'], 'a' * 40)
+                self.assertEqual(item['source_tree_hash'], 'c' * 40)
+                self.assertFalse(item['reused'])
+        self.assertEqual(manifest['build_options']['npm_registry'], args.npm_registry)
+        self.assertEqual(manifest['build_options']['python_index_url'], args.python_index_url)
+        self.assertEqual(manifest['build_options']['goproxy'], args.goproxy)
+        self.assertEqual(manifest['build_options']['rust_mirror'], args.rust_mirror)
 
     def test_apt_mirror_uses_same_no_credentials_host_validation(self):
         for invalid in ['http://mirrors.example', 'user:secret@mirrors.example', 'mirrors.example/debian']:
