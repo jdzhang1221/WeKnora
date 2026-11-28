@@ -59,6 +59,53 @@ class ReleaseSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Invalid/missing'):
             release.verify(self.directory)
 
+    def test_from_mirror_preserves_digest_and_stage_or_nonhub_sources(self):
+        original = ("FROM --platform=$BUILDPLATFORM node:24@sha256:abc AS builder\n"
+                    "FROM docker.io/nginx:1.30@sha256:def AS runtime\n"
+                    "FROM langfuse/langfuse:3 AS thirdparty\n"
+                    "FROM ghcr.io/example/tool:1 AS external\n"
+                    "FROM registry.example:5000/base:2 AS private\n"
+                    "FROM runtime AS sandbox\n"
+                    "FROM scratch AS empty\n")
+        rewritten = release.rewrite_dockerhub_from(original, 'mirror.example:5000')
+        self.assertIn('mirror.example:5000/library/node:24@sha256:abc AS builder', rewritten)
+        self.assertIn('mirror.example:5000/library/nginx:1.30@sha256:def AS runtime', rewritten)
+        self.assertIn('mirror.example:5000/langfuse/langfuse:3 AS thirdparty', rewritten)
+        self.assertIn('FROM ghcr.io/example/tool:1 AS external', rewritten)
+        self.assertIn('FROM registry.example:5000/base:2 AS private', rewritten)
+        self.assertIn('FROM runtime AS sandbox', rewritten)
+        self.assertIn('FROM scratch AS empty', rewritten)
+
+    def test_mirror_rejects_credentials_scheme_path_and_invalid_port(self):
+        for host in ['https://mirror.example', 'user:password@mirror.example',
+                     'mirror.example/library', 'mirror.example:99999', 'mirror.example;id']:
+            with self.subTest(host=host), self.assertRaises(RuntimeError):
+                release.validate_registry_host(host)
+
+    def test_local_dependency_never_pulls_and_records_existing_digest(self):
+        image = {'Id':'sha256:existing', 'RepoDigests':['redis@sha256:' + 'a' * 64]}
+        with patch.object(release, 'inspect_image', return_value=image), patch.object(release, 'run') as mutation:
+            actual, resolved = release.dependency_image('redis:7.0-alpine', use_local=True)
+            mutation.assert_not_called()
+            self.assertEqual(actual['Id'], 'sha256:existing')
+            self.assertEqual(resolved, image['RepoDigests'][0])
+
+    def test_local_dependency_missing_digest_or_wrong_arch_fails_without_pull(self):
+        with patch.object(release, 'inspect_image', return_value={'Id':'local', 'RepoDigests':[]}), patch.object(release, 'run') as mutation:
+            with self.assertRaisesRegex(RuntimeError, 'RepoDigest'):
+                release.dependency_image('redis:7.0-alpine', use_local=True)
+            mutation.assert_not_called()
+        with patch.object(release, 'inspect_image', side_effect=RuntimeError('expected linux/amd64')), patch.object(release, 'run') as mutation:
+            with self.assertRaisesRegex(RuntimeError, 'linux/amd64'):
+                release.dependency_image('redis:7.0-alpine', use_local=True)
+            mutation.assert_not_called()
+
+    def test_default_dependency_mode_still_pulls_exact_platform(self):
+        image = {'Id':'sha256:existing', 'RepoDigests':['redis@sha256:' + 'a' * 64]}
+        with patch.object(release, 'inspect_image', return_value=image), patch.object(release, 'run') as mutation:
+            release.dependency_image('redis:7.0-alpine')
+            mutation.assert_called_once_with(['docker', 'pull', '--platform', 'linux/amd64', 'redis:7.0-alpine'])
+
     def test_arm_image_is_rejected(self):
         with patch.object(release, 'output', return_value=json.dumps([{'Os':'linux','Architecture':'arm64'}])):
             with self.assertRaisesRegex(RuntimeError, 'linux/amd64'):

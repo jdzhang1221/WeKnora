@@ -158,3 +158,18 @@ sudo ./shunio sandbox-inventory \
 动态沙箱恢复也应在隔离环境：恢复核心数据库后先阻断旧的 container binding 自动重连，按原 tenant/config 新建相同架构和对应镜像的沙箱，再将审核过的工作区/Git目录复制到这个**明确的新容器**；不要把旧 container ID 当可跨机器恢复的标识，不直接手工改库绑定。通过应用正常新建/重新绑定流程验证历史文件可用。需要保持进程内存、旧容器ID或完全原样恢复旧会话不是本工具的自动保证；应保留客户原虚拟机一致性副本作为额外恢复路径并实际演练。
 
 验收记录应保留 `preflight` 的系统内核/Docker/存储驱动输出和 `status` 健康状态，以及实际 CLI/解析/沙箱/trace 用例结果。CentOS7如存在内核或libseccomp不兼容，会在镜像启动/功能测试中暴露；不能只以 `docker load` 成功作为验收。
+
+## 9. 构建网络受限时的显式选项
+
+默认仍从 Docker Hub 解析构建 FROM 并拉取六项运行依赖。若 Docker Hub 网络不可达，可显式选择已审核的公开镜像代理：
+
+```bash
+./deploy/shunio/shunio build \
+  --output /absolute/path/releases/shunio-hqcw1127-v1.0.0 \
+  --with-cli --dockerhub-mirror docker.m.daocloud.io \
+  --use-local-dependencies
+```
+
+`--dockerhub-mirror` 只接受无凭据、无协议、无路径的 `HOST[:PORT]`，只在临时 git archive 上下文改写四个 Dockerfile 的 Docker Hub FROM 引用（官方单名加 `library/`，保留 tag 和 `@sha256`）。原源码/提交不变；ghcr、其他非Hub仓库、构建阶段引用如 `FROM runtime AS sandbox` 保持原样。代理不代替 npm/apt/Go 下载网络。manifest 的 `build_options` 记录代理来源。
+
+`--use-local-dependencies` 仅使用本机已存在的六项精确运行依赖标签；构建前就检查全部 `linux/amd64` 和有效 RepoDigest。缺镜像、架构错误或缺摘要直接失败，不静默联网拉取或退回其他版本；仍生成客户发布别名并记录本次实际 ID、RepoDigest 和 `used_local_cache`。该选项不表示四个自建镜像的 FROM 无需下载。未启用此选项时，依赖拉取行为保持不变。

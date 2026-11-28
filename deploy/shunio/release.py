@@ -107,9 +107,61 @@ def verify(directory):
             fail(f'Checksum mismatch: {name}')
     print('Release checksums verified')
 
+
+def validate_registry_host(host):
+    if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?', host):
+        fail('--dockerhub-mirror requires a registry HOST[:PORT] without scheme, path or credentials')
+    if ':' in host and not 1 <= int(host.rsplit(':', 1)[1]) <= 65535:
+        fail('Registry port must be between 1 and 65535')
+    return host.lower()
+
+def rewrite_dockerhub_from(text, mirror):
+    """Only rewrite public Hub FROM sources, preserving stages and tag/digest."""
+    mirror = validate_registry_host(mirror)
+    stages = set()
+    result = []
+    for line in text.splitlines(keepends=True):
+        match = re.match(r'^(\s*FROM\s+(?:--\S+\s+)*)(\S+)(.*)$', line.rstrip('\r\n'), re.I)
+        if not match:
+            result.append(line)
+            continue
+        prefix, image, tail = match.groups()
+        rewritten = image
+        if image.lower() not in stages and image.lower() != 'scratch' and not image.startswith('$'):
+            parts = image.split('/')
+            if len(parts) > 1 and parts[0].lower() in ('docker.io', 'index.docker.io', 'registry-1.docker.io'):
+                parts = parts[1:]
+                is_hub = True
+            else:
+                is_hub = len(parts) == 1 or not ('.' in parts[0] or ':' in parts[0] or parts[0] == 'localhost')
+            if is_hub:
+                if len(parts) == 1:
+                    parts.insert(0, 'library')
+                rewritten = mirror + '/' + '/'.join(parts)
+        alias = re.search(r'\s+AS\s+([A-Za-z0-9_.-]+)', tail, re.I)
+        if alias:
+            stages.add(alias.group(1).lower())
+        ending = line[len(line.rstrip('\r\n')):]
+        result.append(prefix + rewritten + tail + ending)
+    return ''.join(result)
+
+def dependency_image(source, use_local=False):
+    if not use_local:
+        run(['docker', 'pull', '--platform', 'linux/amd64', source])
+    inspected = inspect_image(source)  # No pull fallback for missing/wrong local image.
+    valid = [d for d in inspected.get('RepoDigests', [])
+             if re.fullmatch(r'[^\s@]+@sha256:[a-f0-9]{64}', d)]
+    if not valid:
+        fail(f'No resolved repository digest for {source}; local dependency mode requires a trusted existing image with RepoDigest')
+    repo = source.rsplit(':', 1)[0]
+    valid.sort(key=lambda d: not d.startswith(repo + '@'))
+    return inspected, valid[0]
+
+
 def build(args):
     if sys.version_info < (3, 12):
         fail('Building/exporting requires Python 3.12+ for safe git archive extraction; customer runtime tools require 3.9+')
+    mirror = validate_registry_host(args.dockerhub_mirror) if args.dockerhub_mirror else None
     root = HERE.parents[1]
     if not (root / '.git').exists():
         fail('build must run from the source checkout')
@@ -135,6 +187,8 @@ def build(args):
             inspect_image(ref)
             if ref not in extra:
                 extra.append(ref)
+    # Validate all six cached dependencies before expensive builds when explicitly requested.
+    local_dependencies = {source: dependency_image(source, True) for source in DEPENDENCIES.values()} if args.use_local_dependencies else {}
     records, locks = [], {}
     cli_artifact = None
     with tempfile.TemporaryDirectory(prefix='shunio-build-') as tmp:
@@ -152,6 +206,9 @@ def build(args):
             ('docreader', context / 'docker/Dockerfile.docreader', context, []),
             ('sandbox', context / 'docker/Dockerfile.sandbox', context, ['--target', 'sandbox']),
         ]
+        if mirror:
+            for _, dockerfile, _, _ in definitions:
+                dockerfile.write_text(rewrite_dockerhub_from(dockerfile.read_text(), mirror))
         timestamp = datetime.now(timezone.utc).isoformat()
         for name, dockerfile, cwd, extra_args in definitions:
             ref = f'shunio/{name}:{VERSION}'
@@ -167,17 +224,12 @@ def build(args):
             run([*command, cwd])
             records.append({'kind': 'custom', 'role': name, 'ref': ref, 'id': inspect_image(ref)['Id']})
         for variable, source in DEPENDENCIES.items():
-            run(['docker', 'pull', '--platform', 'linux/amd64', source])
-            inspected = inspect_image(source)
-            repo = source.rsplit(':', 1)[0]
-            repo_digests = [d for d in inspected.get('RepoDigests', []) if d.startswith(repo + '@')]
-            if not repo_digests:
-                fail(f'No resolved repository digest for {source}')
+            inspected, resolved_digest = local_dependencies[source] if args.use_local_dependencies else dependency_image(source)
             alias = f'shunio/dependency-{variable.lower().removesuffix("_image").replace("_", "-")}:{VERSION}'
             run(['docker', 'tag', inspected['Id'], alias])
             locks[variable] = alias
             records.append({'kind': 'dependency', 'role': variable, 'ref': alias,
-                            'source': source, 'digest': repo_digests[0], 'id': inspected['Id']})
+                            'source': source, 'digest': resolved_digest, 'id': inspected['Id'], 'used_local_cache': args.use_local_dependencies})
         base_refs = {r['ref'] for r in records}
         for ref in extra:
             if ref in base_refs:
@@ -207,6 +259,7 @@ def build(args):
         (dest / 'images.lock.env').write_text(''.join(f'{k}={v}\n' for k, v in locks.items()))
         (dest / 'manifest.json').write_text(json.dumps({'version': VERSION, 'project': PROJECT,
             'platform': 'linux/amd64', 'source_commit': commit, 'created_at': timestamp,
+            'build_options': {'dockerhub_mirror': mirror, 'use_local_dependencies': args.use_local_dependencies},
             'base_image_count': 10, 'skill_image_count': len(extra), 'cli_artifact': cli_artifact, 'images': records}, indent=2) + '\n')
         run(['docker', 'image', 'save', '-o', dest / 'images.tar', *[r['ref'] for r in records]])
         checksums(dest)
@@ -286,7 +339,7 @@ def manifest_images(directory):
 def inspect_release(args):
     manifest = manifest_images(Path(args.directory).resolve())
     print(json.dumps({key: manifest.get(key) for key in
-          ['version', 'project', 'platform', 'source_commit', 'base_image_count',
+          ['version', 'project', 'platform', 'source_commit', 'build_options', 'base_image_count',
            'skill_image_count', 'cli_artifact', 'images']}, indent=2))
 
 
@@ -431,6 +484,8 @@ def main():
     p.add_argument('--output', required=True)
     p.add_argument('--skill-images', help='Explicit reviewed image:tag allowlist; no automatic discovery')
     p.add_argument('--with-cli', action='store_true', help='Extract Linux amd64 CLI from app image into package/bin; no extra image')
+    p.add_argument('--dockerhub-mirror', help='Optional public Docker Hub build FROM mirror HOST[:PORT]; source files stay unchanged')
+    p.add_argument('--use-local-dependencies', action='store_true', help='Do not pull the six runtime dependencies; require all exact local tags, amd64 and RepoDigests')
     p.set_defaults(func=build)
     for name, function in [('verify', lambda a: verify(Path(a.directory))), ('inspect', inspect_release),
                            ('preflight', preflight), ('install', install), ('start', start), ('status', status), ('sandbox-inventory', sandbox_inventory), ('backup', backup), ('restore', restore), ('init-env', init_env)]:
