@@ -1,5 +1,23 @@
 # Shunio hqcw1127 客户部署
 
+前端单独更新：见 [华勤财务 hqcw1130 前端更新操作手册](FRONTEND-UPDATE.md)。该更新仅重建前端，基础版本、Compose 项目名和客户 `.env` 的 `SHUNIO_VERSION` 仍为 hqcw1127。
+
+维护者在显式源码提交的干净 `git archive` 前端上下文中构建新镜像后，可用 `build-frontend-update.py` 导出单镜像增量包。构建须固定 `--platform linux/amd64`，并设置 `org.opencontainers.image.revision=<完整源码提交>`、`org.opencontainers.image.version=hqcw1130-v1.0.0`、`io.shunio.frontend.runtime-build-args={}` 三个标签；默认前端运行构建参数不变。将实际短提交传入 `VITE_FRONTEND_COMMIT`，下载源和 Node 内存参数单独记录。不要从包含开发 `.env` 或未跟踪文件的工作区直接打包。打包工具自身须先提交；它从显式源码提交读取前端树和操作手册，允许工作区存在无关且不参与打包的修改。
+
+```bash
+python3 deploy/shunio/build-frontend-update.py \
+  --baseline /absolute/path/releases/hqcw1127-v1.0.0 \
+  --output /absolute/new/releases/hqcw1130-frontend-v1.0.0 \
+  --source-revision "$SHUNIO_FRONTEND_SOURCE_COMMIT" \
+  --image-ref shunio/frontend:hqcw1130-v1.0.0 \
+  --image-id "$SHUNIO_FRONTEND_IMAGE_ID" \
+  --dockerhub-mirror docker.m.daocloud.io \
+  --npm-registry https://registry.npmmirror.com \
+  --node-max-old-space-size 4096
+```
+
+以上源和内存选项只记录本次实际构建情况，按实际值填写。生成器不会 build、pull、retag 或操作容器，只验证并 save 指定新前端；拒绝覆盖输出、复用旧标签和非前端功能修改。增量包的 `PATCH_SHA256SUMS` 校验补丁自身，`SHA256SUMS` 则继承原包公共文件清单并更新本次五文件记录。其余九条镜像记录和原工具均保留，旧全量包不可被增量包替代。具体更新与回滚使用手册中的命令。
+
 固定版本：`hqcw1127-v1.0.0`，目标架构：`linux/amd64`，Compose 项目：`shunio-hqcw1127`。
 本目录是部署工具，不含真实客户凭据、模型 Key、开发数据库、业务文件或旧沙箱会话。
 生产主机要求：受维护的 x86_64 Linux、Python 3.12+（构建）/Python 3.9+（客户运行）、Docker Engine、支持 `--env-file` 多次传入及 `--pull never` 的 Compose v2+、GNU tar、root/sudo 和足够磁盘空间。客户脚本只使用 Python 标准库。
