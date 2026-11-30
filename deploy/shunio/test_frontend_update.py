@@ -38,6 +38,25 @@ def make_archive(destination, refs):
     return 'sha256:' + config_digest
 
 
+def add_oci_index(destination, config_digest, *, wrong_config=False, wrong_hash=False,
+                  wrong_size=False, architecture='amd64'):
+    media_type = 'application/vnd.oci.image.manifest.v1+json'
+    manifest = json.dumps({'schemaVersion': 2, 'mediaType': media_type,
+                           'config': {'digest': 'sha256:' + '0' * 64 if wrong_config else config_digest},
+                           'layers': []}).encode()
+    manifest_digest = '0' * 64 if wrong_hash else hashlib.sha256(manifest).hexdigest()
+    index = json.dumps({'schemaVersion': 2, 'mediaType': 'application/vnd.oci.image.index.v1+json',
+                        'manifests': [{'mediaType': media_type, 'digest': 'sha256:' + manifest_digest,
+                                       'size': len(manifest) + int(wrong_size),
+                                       'platform': {'os': 'linux', 'architecture': architecture}}]}).encode()
+    with tarfile.open(destination, 'a') as archive:
+        for filename, content in [('index.json', index), ('blobs/sha256/' + manifest_digest, manifest)]:
+            member = tarfile.TarInfo(filename)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    return 'sha256:' + manifest_digest
+
+
 def checksums(path):
     return dict((name, digest) for digest, name in
                 (line.split('  ', 1) for line in path.read_text().splitlines()))
@@ -97,7 +116,7 @@ class FrontendUpdateTests(unittest.TestCase):
                                {name: update.release.digest(self.baseline / name)
                                 for name in update.PUBLIC_FILES})
 
-    def export(self, archive_refs=None, docker_failure=None):
+    def export(self, archive_refs=None, docker_failure=None, oci=False):
         commands = []
 
         def fake_save(command, **kwargs):
@@ -107,7 +126,9 @@ class FrontendUpdateTests(unittest.TestCase):
             self.assertEqual(command[5:7], ['--platform', 'linux/amd64'])
             if docker_failure:
                 raise docker_failure
-            make_archive(command[4], archive_refs or [NEW_REF])
+            config_digest = make_archive(command[4], archive_refs or [NEW_REF])
+            if oci:
+                add_oci_index(command[4], config_digest)
 
         with patch.object(update, 'source_metadata', return_value=(self.metadata, b'committed update manual\n')), \
                 patch.object(update.release, 'inspect_image', return_value=self.image), \
@@ -129,8 +150,10 @@ class FrontendUpdateTests(unittest.TestCase):
             self.assertEqual(result[key], original[key])
         self.assertEqual(result['images'][0]['ref'], NEW_REF)
         self.assertEqual(result['images'][0]['source_revision'], SOURCE)
+        self.assertEqual(result['images'][0]['source_image_id'], IMAGE_ID)
         self.assertRegex(result['images'][0]['portable_config_digest'], r'^sha256:[a-f0-9]{64}$')
         self.assertEqual(result['packaging_source_commit'], 'd' * 40)
+        self.assertIn('inherited base release', result['export_note'])
         self.assertEqual(json.loads((self.baseline / 'manifest.json').read_text()), original)
         expected_compose = self.compose.replace(
             'shunio/frontend:${SHUNIO_VERSION:-hqcw1127-v1.0.0}', NEW_REF)
@@ -338,6 +361,30 @@ class FrontendUpdateTests(unittest.TestCase):
             archive.addfile(entry, io.BytesIO(content))
         with self.assertRaisesRegex(RuntimeError, 'one runtime config only'):
             update.assert_single_image_archive(archive_path, NEW_REF)
+
+    def test_records_loaded_oci_manifest_id_and_preserves_build_index_identity(self):
+        self.export(oci=True)
+        destination = Path(self.args.output)
+        manifest = json.loads((destination / 'manifest.json').read_text())
+        frontend = manifest['images'][0]
+        self.assertEqual(frontend['source_image_id'], IMAGE_ID)
+        self.assertNotEqual(frontend['id'], IMAGE_ID)
+        self.assertNotEqual(frontend['id'], frontend['portable_config_digest'])
+        self.assertEqual(frontend['id'], update.saved_runtime_identity(
+            destination / 'images.tar', frontend['portable_config_digest']))
+
+    def test_saved_oci_identity_checks_hash_size_platform_and_config_binding(self):
+        cases = [{}, {'wrong_config': True}, {'wrong_hash': True},
+                 {'wrong_size': True}, {'architecture': 'arm64'}]
+        for index, options in enumerate(cases):
+            archive = self.directory / f'oci-{index}.tar'
+            portable = make_archive(archive, [NEW_REF])
+            identity = add_oci_index(archive, portable, **options)
+            if not options:
+                self.assertEqual(update.saved_runtime_identity(archive, portable), identity)
+            else:
+                with self.subTest(options=options), self.assertRaises(RuntimeError):
+                    update.saved_runtime_identity(archive, portable)
 
 
 if __name__ == '__main__':

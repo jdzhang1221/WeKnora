@@ -7,6 +7,7 @@ pulls, retags, stops containers, or reads customer/developer environment files.
 """
 import argparse
 import copy
+import hashlib
 import importlib.util
 import json
 import re
@@ -204,12 +205,80 @@ def assert_single_image_archive(archive_path, ref):
         fail('Incremental archive must contain exactly the new frontend tag and no other runtime tags')
 
 
+def saved_runtime_identity(archive_path, portable_config_digest):
+    """Bind Docker/containerd's loaded manifest ID to the verified config.
+
+    A buildx image ID can identify an index containing attestations. A platform
+    export removes that index, and containerd then reports the image manifest
+    digest after load. Classic Docker reports the already verified config ID.
+    """
+    with tarfile.open(archive_path, 'r:') as archive:
+        members = {}
+        for member in archive.getmembers():
+            members.setdefault(member.name, []).append(member)
+
+        def read_json(name):
+            candidates = members.get(name, [])
+            if (len(candidates) != 1 or not candidates[0].isreg()
+                    or candidates[0].size < 0 or candidates[0].size > 16 * 1024 * 1024):
+                fail('Invalid/ambiguous saved OCI metadata: ' + name)
+            with archive.extractfile(candidates[0]) as stream:
+                raw = stream.read(16 * 1024 * 1024 + 1)
+            if len(raw) != candidates[0].size:
+                fail('Saved OCI metadata size mismatch: ' + name)
+            def unique_object(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        fail('Duplicate JSON key in saved OCI metadata')
+                    result[key] = value
+                return result
+            return json.loads(raw, object_pairs_hook=unique_object), raw
+
+        if 'index.json' not in members:
+            return portable_config_digest
+        index, _ = read_json('index.json')
+        if not isinstance(index, dict) or index.get('schemaVersion') != 2:
+            fail('Invalid saved OCI index')
+        descriptors = index.get('manifests')
+        if not isinstance(descriptors, list) or len(descriptors) != 1 or not isinstance(descriptors[0], dict):
+            fail('Saved OCI index must select one linux/amd64 runtime manifest')
+        descriptor = descriptors[0]
+        allowed_types = {'application/vnd.oci.image.manifest.v1+json',
+                         'application/vnd.docker.distribution.manifest.v2+json'}
+        identity = descriptor.get('digest', '')
+        selected_platform = descriptor.get('platform', {})
+        if (descriptor.get('mediaType') not in allowed_types or not IDENTITY.fullmatch(identity)
+                or not isinstance(selected_platform, dict)
+                or selected_platform.get('os') != 'linux' or selected_platform.get('architecture') != 'amd64'):
+            fail('Saved OCI descriptor is not one linux/amd64 image manifest')
+        manifest, raw = read_json('blobs/sha256/' + identity.removeprefix('sha256:'))
+        if hashlib.sha256(raw).hexdigest() != identity.removeprefix('sha256:') or descriptor.get('size') != len(raw):
+            fail('Saved OCI manifest content digest/size mismatch')
+        if (not isinstance(manifest, dict) or manifest.get('schemaVersion') != 2
+                or manifest.get('mediaType') not in allowed_types
+                or not isinstance(manifest.get('config'), dict)
+                or manifest['config'].get('digest') != portable_config_digest):
+            fail('Saved OCI image manifest is not bound to the verified frontend config')
+        return identity
+
+
 def cumulative_manifest(baseline, frontend_record, update):
     result = copy.deepcopy(baseline)
     result['images'] = [copy.deepcopy(frontend_record) if item['role'] == 'frontend'
                         else copy.deepcopy(item) for item in baseline['images']]
     result['frontend_update'] = copy.deepcopy(update)
     result['packaging_source_commit'] = update['packaging_source_commit']
+    result['baseline_export_note'] = baseline.get('export_note')
+    result['export_note'] = (
+        'Cumulative frontend-only update, not a full image archive. Top-level version, '
+        'source_commit, packaging_tool_commit, deployment_config_commit and build_options '
+        'describe the inherited base release and its unchanged tools/runtime. '
+        'The frontend image has its own source_revision/source_tree_hash. '
+        'Current frontend packaging and the single Compose image-line change are recorded '
+        'in packaging_source_commit and frontend_update; the other nine image records '
+        'are preserved from the baseline. Original export note: baseline_export_note.'
+    )
     # Preserve baseline version/source_commit/build_options and all old runtime provenance.
     return result
 
@@ -258,6 +327,8 @@ def build_package(args):
                      '--platform', 'linux/amd64', args.image_ref])
         release.add_portable_config_digests(temporary / 'images.tar', [record])
         assert_single_image_archive(temporary / 'images.tar', args.image_ref)
+        record['source_image_id'] = record['id']
+        record['id'] = saved_runtime_identity(temporary / 'images.tar', record['portable_config_digest'])
         (temporary / 'compose.yml').write_text(compose)
         shutil.copy2(baseline_dir / 'images.lock.env', temporary / 'images.lock.env')
         write_json(temporary / 'manifest.json', cumulative_manifest(baseline, record, update))
