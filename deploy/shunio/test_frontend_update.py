@@ -104,6 +104,7 @@ class FrontendUpdateTests(unittest.TestCase):
             commands.append(command)
             self.assertEqual(command[:4], ['docker', 'image', 'save', '-o'])
             self.assertEqual(command[-1], NEW_REF)
+            self.assertEqual(command[5:7], ['--platform', 'linux/amd64'])
             if docker_failure:
                 raise docker_failure
             make_archive(command[4], archive_refs or [NEW_REF])
@@ -324,6 +325,19 @@ class FrontendUpdateTests(unittest.TestCase):
         self.assertEqual((self.baseline / 'SHA256SUMS').read_bytes(), old)
         self.assertFalse(Path(self.args.output).exists())
         self.assertEqual(list(self.directory.glob('patch.partial-*')), [])
+
+    def test_rejects_additional_untagged_runtime_configs(self):
+        archive_path = self.directory / 'extra-platform.tar'
+        content = json.dumps([
+            {'Config': 'amd64.json', 'RepoTags': [NEW_REF], 'Layers': []},
+            {'Config': 'arm64.json', 'RepoTags': None, 'Layers': []},
+        ]).encode()
+        with tarfile.open(archive_path, 'w') as archive:
+            entry = tarfile.TarInfo('manifest.json')
+            entry.size = len(content)
+            archive.addfile(entry, io.BytesIO(content))
+        with self.assertRaisesRegex(RuntimeError, 'one runtime config only'):
+            update.assert_single_image_archive(archive_path, NEW_REF)
 
 
 if __name__ == '__main__':

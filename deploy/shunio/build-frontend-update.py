@@ -192,6 +192,8 @@ def assert_single_image_archive(archive_path, ref):
             entries = json.load(stream)
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
         fail('Invalid Docker archive manifest entries')
+    if len(entries) != 1:
+        fail('Incremental archive must contain one runtime config only; export exactly linux/amd64')
     tags = []
     for entry in entries:
         values = entry.get('RepoTags') or []
@@ -252,7 +254,8 @@ def build_package(args):
     try:
         current = release.inspect_image(args.image_ref)
         validate_frontend(current, args.image_ref, args.image_id, source['source_commit'], old_frontend['ref'])
-        release.run(['docker', 'image', 'save', '-o', temporary / 'images.tar', args.image_ref])
+        release.run(['docker', 'image', 'save', '-o', temporary / 'images.tar',
+                     '--platform', 'linux/amd64', args.image_ref])
         release.add_portable_config_digests(temporary / 'images.tar', [record])
         assert_single_image_archive(temporary / 'images.tar', args.image_ref)
         (temporary / 'compose.yml').write_text(compose)
