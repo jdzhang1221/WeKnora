@@ -1,134 +1,43 @@
 <template>
   <div class="login-layout">
-    <div class="animated-bg">
-      <div class="knowledge-node node-1">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-2">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-3">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 2L2 7l10 5 10-5-10-5z" />
-          <path d="M2 17l10 5 10-5" />
-          <path d="M2 12l10 5 10-5" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-4">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <ellipse cx="12" cy="5" rx="9" ry="3" />
-          <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-5">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8" />
-          <path d="m21 21-4.35-4.35" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-6">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path
-            d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-          <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-          <line x1="12" y1="22.08" x2="12" y2="12" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-7">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-          <polyline points="14 2 14 8 20 8" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-8">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-9">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-10">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="3" />
-          <path
-            d="M12 1v6m0 6v6M5.64 5.64l4.24 4.24m4.24 4.24l4.24 4.24M1 12h6m6 0h6M5.64 18.36l4.24-4.24m4.24-4.24l4.24-4.24" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-11">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M9 11l3 3L22 4" />
-          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-        </svg>
-      </div>
-      <div class="knowledge-node node-12">
-        <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polygon
-            points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-        </svg>
-      </div>
-
-      <svg class="knowledge-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <line class="connection-line line-1" x1="20" y1="15" x2="35" y2="25" />
-        <line class="connection-line line-2" x1="35" y1="25" x2="55" y2="20" />
-        <line class="connection-line line-3" x1="55" y1="20" x2="85" y2="12" />
-        <line class="connection-line line-4" x1="8" y1="35" x2="25" y2="45" />
-        <line class="connection-line line-5" x1="25" y1="45" x2="65" y2="48" />
-        <line class="connection-line line-6" x1="20" y1="60" x2="60" y2="75" />
-        <line class="connection-line line-7" x1="20" y1="15" x2="20" y2="60" />
-        <line class="connection-line line-8" x1="55" y1="20" x2="45" y2="50" />
-        <line class="connection-line line-9" x1="65" y1="48" x2="90" y2="38" />
-        <line class="connection-line line-10" x1="40" y1="70" x2="75" y2="80" />
-        <line class="connection-line line-11" x1="35" y1="25" x2="25" y2="45" />
-        <line class="connection-line line-12" x1="75" y1="30" x2="65" y2="48" />
-      </svg>
-    </div>
-
-    <!-- Customer logo; no external navigation on the authentication page. -->
-    <div class="header-logo" :aria-label="BRAND.displayName">
-      <img :src="BRAND.logo" :alt="BRAND.displayName" class="logo-image" />
-    </div>
-
-    <!-- Left Showcase Section -->
-    <div class="showcase-section">
-      <div class="showcase-content">
-        <p class="showcase-subtitle">{{ $t('platform.subtitle') }}</p>
-        <p class="showcase-description">{{ $t('platform.description') }}</p>
-
+    <main class="login-main">
+      <section class="showcase-section" aria-label="平台介绍">
+        <h1 class="showcase-title"><span>华勤财务智慧</span><span>审计平台</span></h1>
+        <h2 class="showcase-subtitle">智慧审计数智化管理平台</h2>
+        <p class="showcase-description">
+          基于大数据与人工智能技术，<br />
+          打造新一代智慧审计解决方案，<br />
+          让知识创造价值，让业务更加高效
+        </p>
         <div class="feature-tags">
-          <span class="tag">{{ $t('platform.rag') }}</span>
-          <span class="tag">{{ $t('platform.agent') }}</span>
-          <span class="tag">{{ $t('platform.wiki') }}</span>
-          <span class="tag">{{ $t('platform.hybridSearch') }}</span>
+          <span class="tag">
+            <span class="tag-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <ellipse cx="12" cy="5" rx="8" ry="3" />
+                <path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7" />
+              </svg>
+            </span>
+            企业知识库
+          </span>
+          <span class="tag">
+            <span class="tag-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 11a8 8 0 0 1-8 8H8l-4 3v-7a8 8 0 1 1 16-4z" />
+                <path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="2.8" stroke-linecap="round" />
+              </svg>
+            </span>
+            智能问答
+          </span>
+          <span class="tag">
+            <span class="tag-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h8l5 5v13H6zM14 3v5h5M9 12h7M9 16h7" stroke-linecap="round" />
+              </svg>
+            </span>
+            文档智能处理
+          </span>
         </div>
-
-        <!-- Swiper Carousel -->
-        <div class="carousel-container">
-          <swiper :modules="modules" :slides-per-view="1" :loop="true" :autoplay="{
-            delay: 4000,
-            disableOnInteraction: false,
-          }" :effect="'fade'" :fade-effect="{ crossFade: true }"
-            :pagination="{ clickable: true, dynamicBullets: false }" :speed="800" class="screenshot-swiper">
-            <swiper-slide v-for="(slide, index) in slides" :key="index">
-              <div class="slide-content">
-                <img :src="slide.image" :alt="slide.title" class="slide-image" />
-              </div>
-            </swiper-slide>
-          </swiper>
-        </div>
-      </div>
-    </div>
+      </section>
 
     <!-- Right Form Section -->
     <div class="form-section">
@@ -152,7 +61,6 @@
           </div>
           <div class="form-header">
             <h2 class="form-title">{{ $t('auth.login') }}</h2>
-            <p class="form-welcome">{{ $t('auth.subtitle') }}</p>
             <p v-if="registrationEnabled" class="form-hint">{{ $t('auth.loginHint') }}</p>
           </div>
 
@@ -169,7 +77,7 @@
                   autocomplete="current-password" size="large" :disabled="loading" @enter="handleLogin" />
               </t-form-item>
 
-              <t-button type="submit" theme="primary" size="large" block :loading="loading" class="submit-button">
+              <t-button type="submit" theme="primary" size="large" block :loading="loading" class="submit-button login-submit-button">
                 {{ loading ? $t('auth.loggingIn') : $t('auth.login') }}
               </t-button>
 
@@ -192,22 +100,6 @@
                 {{ oidcLoading ? $t('auth.redirectingToOIDC') : oidcLoginText }}
               </t-button>
             </t-form>
-
-            <!-- Features list -->
-            <div class="login-features">
-              <div class="feature-item">
-                <span class="feature-icon">✓</span>
-                <span class="feature-text">{{ $t('platform.multimodalParsing') }}</span>
-              </div>
-              <div class="feature-item">
-                <span class="feature-icon">✓</span>
-                <span class="feature-text">{{ $t('platform.hybridSearchEngine') }}</span>
-              </div>
-              <div class="feature-item">
-                <span class="feature-icon">✓</span>
-                <span class="feature-text">{{ $t('platform.ragQandA') }}</span>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -291,6 +183,8 @@
         </div>
       </div>
     </div>
+    </main>
+    <footer class="login-copyright">Copyright © 2026 洛阳数牛科技有限公司 All Rights Reserved.</footer>
   </div>
 </template>
 
@@ -302,11 +196,6 @@ import { useRoleLabel } from '@/composables/useRoleLabel'
 import { notifyLoginSuccess } from '@/utils/loginNotify'
 import { canRegister } from './registrationPolicy'
 import { newPasswordRules } from '@/utils/passwordPolicy'
-import { Swiper, SwiperSlide } from 'swiper/vue'
-import { Autoplay, EffectFade, Pagination } from 'swiper/modules'
-import 'swiper/css'
-import 'swiper/css/effect-fade'
-import 'swiper/css/pagination'
 import {
   login,
   register,
@@ -320,48 +209,14 @@ import {
   type InviteLookup,
 } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
-import { BRAND } from '@/config/brand'
 import { useI18n } from 'vue-i18n'
 import { getApiBaseUrl } from '@/utils/api-base'
-
-// Import screenshot images
-import screenshot1 from '@/assets/img/screenshot-1.svg'
-import screenshot2 from '@/assets/img/screenshot-2.svg'
-import screenshot3 from '@/assets/img/screenshot-3.svg'
-import screenshot4 from '@/assets/img/screenshot-4.svg'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const { t, tm } = useI18n()
 const { formatRole, roleIcon } = useRoleLabel()
-
-// Swiper modules
-const modules = [Autoplay, EffectFade, Pagination]
-
-// Carousel slides data
-const slides = computed(() => [
-  {
-    image: screenshot4,
-    title: t('platform.carousel.agenticRagTitle'),
-    description: t('platform.carousel.agenticRagDesc')
-  },
-  {
-    image: screenshot2,
-    title: t('platform.carousel.hybridSearchTitle'),
-    description: t('platform.carousel.hybridSearchDesc')
-  },
-  {
-    image: screenshot3,
-    title: t('platform.carousel.wikiTitle'),
-    description: t('platform.carousel.wikiDesc')
-  },
-  {
-    image: screenshot1,
-    title: t('platform.carousel.smartDocRetrievalTitle'),
-    description: t('platform.carousel.smartDocRetrievalDesc')
-  }
-])
 
 // Form references
 const formRef = ref()
@@ -745,494 +600,151 @@ onMounted(async () => {
 <style lang="less" scoped>
 .login-layout {
   display: flex;
-  width: 100%;
-  min-height: 100%;
-  overflow: hidden;
-  position: relative;
-  background: linear-gradient(225deg, #022c22 0%, #064e3b 15%, #065f46 25%, #047857 38%, #059669 50%, #07C05F 65%, #10B981 78%, #34D399 90%, #6EE7B7 100%);
-
-  &::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: radial-gradient(circle at 20% 50%, rgba(255, 255, 255, 0.06) 0%, transparent 50%),
-      radial-gradient(circle at 80% 50%, rgba(255, 255, 255, 0.04) 0%, transparent 50%);
-    pointer-events: none;
-  }
-}
-
-.animated-bg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  pointer-events: none;
-  z-index: 1;
-  overflow: hidden;
-  contain: strict;
-}
-
-.knowledge-node {
-  position: absolute;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.15);
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  box-shadow:
-    0 0 15px rgba(255, 255, 255, 0.35),
-    0 0 30px rgba(16, 185, 129, 0.2),
-    inset 0 0 8px rgba(255, 255, 255, 0.1);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: nodePulse 5s infinite ease-in-out;
-  will-change: transform, opacity;
-}
-
-.node-icon {
-  width: 20px;
-  height: 20px;
-  color: rgba(255, 255, 255, 0.9);
-}
-
-.node-1 {
-  top: 15%;
-  left: 20%;
-  animation-delay: 0s;
-}
-
-.node-2 {
-  top: 25%;
-  left: 35%;
-  animation-delay: 0.5s;
-}
-
-.node-3 {
-  top: 20%;
-  left: 55%;
-  animation-delay: 1s;
-}
-
-.node-4 {
-  top: 30%;
-  left: 75%;
-  animation-delay: 1.5s;
-}
-
-.node-5 {
-  top: 45%;
-  left: 25%;
-  animation-delay: 2s;
-}
-
-.node-6 {
-  top: 50%;
-  left: 45%;
-  animation-delay: 2.5s;
-}
-
-.node-7 {
-  top: 48%;
-  left: 65%;
-  animation-delay: 3s;
-}
-
-.node-8 {
-  top: 60%;
-  left: 20%;
-  animation-delay: 0.3s;
-}
-
-.node-9 {
-  top: 12%;
-  right: 15%;
-  animation-delay: 1.8s;
-}
-
-.node-10 {
-  top: 38%;
-  right: 10%;
-  animation-delay: 2.3s;
-}
-
-.node-11 {
-  top: 70%;
-  left: 40%;
-  animation-delay: 0.8s;
-}
-
-.node-12 {
-  top: 65%;
-  left: 80%;
-  animation-delay: 1.3s;
-}
-
-@keyframes nodePulse {
-
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.65;
-  }
-
-  50% {
-    transform: scale(1.08);
-    opacity: 0.9;
-  }
-}
-
-.knowledge-lines {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0.35;
-}
-
-.connection-line {
-  stroke: rgba(255, 255, 255, 0.5);
-  stroke-width: 1.5;
-  stroke-dasharray: 6, 3;
-  stroke-linecap: round;
-  animation: lineFlow 10s infinite linear;
-  will-change: stroke-dashoffset;
-}
-
-.line-1 {
-  animation-delay: 0s;
-}
-
-.line-2 {
-  animation-delay: 0.5s;
-}
-
-.line-3 {
-  animation-delay: 1s;
-}
-
-.line-4 {
-  animation-delay: 0.3s;
-}
-
-.line-5 {
-  animation-delay: 0.8s;
-}
-
-.line-6 {
-  animation-delay: 1.3s;
-}
-
-.line-7 {
-  animation-delay: 1.8s;
-}
-
-.line-8 {
-  animation-delay: 2.3s;
-}
-
-.line-9 {
-  animation-delay: 0.2s;
-}
-
-.line-10 {
-  animation-delay: 0.7s;
-}
-
-.line-11 {
-  animation-delay: 0.9s;
-}
-
-.line-12 {
-  animation-delay: 1.5s;
-}
-
-@keyframes lineFlow {
-  0% {
-    stroke-dashoffset: 0;
-  }
-
-  100% {
-    stroke-dashoffset: 18;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .knowledge-node {
-    animation: none;
-    opacity: 0.65;
-  }
-
-  .connection-line {
-    animation: none;
-  }
-}
-
-/* Left Showcase Section */
-.showcase-section {
-  flex: 0 0 52%;
-  display: flex;
-  align-items: flex-end;
-  padding: 100px 30px 100px 50px;
-  box-sizing: border-box;
-  position: relative;
-}
-
-.showcase-content {
-  width: 100%;
-  max-width: 600px;
-  position: relative;
-  z-index: 2;
-  display: flex;
   flex-direction: column;
-  margin-bottom: 60px;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse at 12% 19%, #b9dfff 0, transparent 45%),
+    radial-gradient(ellipse at 95% 84%, #d1daf8 0, transparent 45%),
+    radial-gradient(ellipse at 51% 33%, #fbfcfd 0, transparent 57%),
+    linear-gradient(115deg, #dceffc, #ebf1fa 52%, #e3e6f9);
+}
+
+.login-main {
+  box-sizing: border-box;
+  width: min(82%, 1440px);
+  margin: 0 auto;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(330px, .85fr);
+  gap: clamp(48px, 7vw, 120px);
+  align-items: center;
+  padding: 64px 0 36px;
+}
+
+.showcase-section {
+  min-width: 0;
+  padding: 12px 0 24px;
+  color: #263140;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+
+.showcase-title {
+  font-size: clamp(34px, 4.15vw, 72px);
+  font-weight: 750;
+  line-height: 1.28;
+  letter-spacing: -.025em;
+  color: #2980eb;
+  margin: 0 0 24px;
+
+  span {
+    display: block;
+  }
 }
 
 .showcase-subtitle {
-  margin-top: 0;
-  font-size: 22px;
-  color: rgba(255, 255, 255, 0.95);
-  margin: 0 0 8px 0;
-  font-family: var(--app-font-family);
+  font-size: clamp(23px, 2.75vw, 47px);
   line-height: 1.4;
-  font-weight: 500;
+  margin: 0;
+  font-weight: 700;
+  letter-spacing: .005em;
 }
 
 .showcase-description {
-  font-size: var(--app-text-lg);
-  color: rgba(255, 255, 255, 0.8);
-  margin: 0 0 28px 0;
-  font-family: var(--app-font-family);
-  line-height: 1.5;
+  margin: 45px 0 52px;
+  color: #758396;
+  font-size: clamp(15px, 1.22vw, 21px);
+  line-height: 2.05;
+  letter-spacing: .015em;
 }
 
 .feature-tags {
   display: flex;
-  gap: 12px;
-  margin-bottom: 40px;
   flex-wrap: wrap;
+  gap: 14px;
 }
 
 .tag {
-  display: inline-block;
-  padding: 8px 20px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 20px;
-  color: var(--td-text-color-anti);
-  font-size: var(--app-text-base);
-  font-weight: 500;
-  font-family: var(--app-font-family);
-}
-
-/* Carousel */
-.carousel-container {
-  width: 100%;
-  margin-top: 48px;
-}
-
-.screenshot-swiper {
-  width: 100%;
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-  padding-bottom: 40px;
-
-  :deep(.swiper-wrapper) {
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  :deep(.swiper-pagination) {
-    bottom: 15px !important;
-    z-index: 10;
-  }
-
-  :deep(.swiper-pagination-bullet) {
-    width: 10px;
-    height: 10px;
-    background: rgba(255, 255, 255, 0.5);
-    opacity: 1;
-    transition: all var(--app-motion-slow) ease;
-    margin: 0 6px !important;
-  }
-
-  :deep(.swiper-pagination-bullet-active) {
-    background: var(--td-bg-color-container);
-    width: 28px;
-    border-radius: 5px;
-  }
-}
-
-.slide-content {
-  width: 100%;
-  height: 100%;
-  background: var(--td-bg-color-container);
-  border-radius: 16px;
-  overflow: hidden;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 10px;
+  background: #ffffffc9;
+  padding: 11px 18px;
+  border-radius: 100px;
+  font-weight: 600;
+  font-size: clamp(13px, 1.05vw, 18px);
+  color: #526680;
+  box-shadow: 0 12px 28px #5276ad0b;
+  white-space: nowrap;
+
+  &:nth-child(2) .tag-icon {
+    color: #4968bf;
+    background: #e6ecfb;
+  }
+
+  &:nth-child(3) .tag-icon {
+    color: #6079b4;
+    background: #e9edf8;
+  }
 }
 
-.slide-image {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
+.tag-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: #e5effe;
+  color: #3079d8;
+  border-radius: 50%;
+  flex-shrink: 0;
+
+  svg {
+    width: 19px;
+    height: 19px;
+  }
 }
 
-/* Right Form Section */
 .form-section {
-  flex: 0 0 48%;
   display: flex;
-  align-items: flex-end;
   justify-content: center;
-  padding: 112px 50px 100px 30px;
-  box-sizing: border-box;
-  position: relative;
+  min-width: 0;
 }
 
 .form-panel {
+  --auth-primary: #287ce5;
+  --auth-hover: #216dd0;
+  --auth-active: #195fbb;
+  --auth-disabled: #a7c9f4;
+  --auth-focus: #9bbff4;
+  --auth-soft: #edf4ff;
+  --auth-soft-active: #dfeeff;
+  --auth-icon-bg: #e5effe;
+  --auth-text: #263140;
+  --auth-muted: #66758a;
+  --auth-placeholder: #8a96a8;
+  --auth-hint-text: #526680;
+  --auth-link: #287ce5;
+  --auth-link-hover: #216dd0;
+  // Keep the customer palette inside authentication cards; semantic status colors stay intact.
+  --td-brand-color: var(--auth-primary);
+  --td-brand-color-hover: var(--auth-hover);
+  --td-brand-color-active: var(--auth-active);
+  --td-brand-color-disabled: var(--auth-disabled);
+  --td-brand-color-focus: var(--auth-focus);
   width: 100%;
   max-width: 480px;
-  margin-bottom: 60px;
-  position: relative;
-  z-index: 2;
+  color: var(--auth-text);
 }
 
-.header-logo {
-  position: fixed;
-  top: 32px;
-  left: 50px;
-  z-index: 100;
-  cursor: pointer;
-
-  .logo-image {
-    width: 168px;
-    height: 28px;
-    object-fit: cover;
-  }
-}
-
-.header-links {
-  position: fixed;
-  top: 28px;
-  right: 28px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  z-index: 100;
-}
-
-.header-link {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 15px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: var(--td-text-color-anti);
-  text-decoration: none;
-  font-size: var(--app-text-md);
-  font-weight: 600;
-  font-family: var(--app-font-family);
-  letter-spacing: 0.2px;
-  cursor: pointer;
-  position: relative;
-
-  svg {
-    flex-shrink: 0;
-  }
-
-  .link-text {
-    line-height: 1;
-  }
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.3);
-    border-color: rgba(255, 255, 255, 0.4);
-    color: var(--td-text-color-anti);
-  }
-}
-
-.language-switch {
-  position: relative;
-
-  button {
-    background: rgba(255, 255, 255, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    color: var(--td-text-color-anti);
-
-    .lang-flag-icon {
-      font-size: var(--app-text-xl);
-      line-height: 1;
-      flex-shrink: 0;
-    }
-
-    &:hover {
-      background: rgba(255, 255, 255, 0.3);
-      border-color: rgba(255, 255, 255, 0.4);
-    }
-
-    svg:last-child {
-      margin-left: 2px;
-      flex-shrink: 0;
-    }
-  }
-}
-
-.language-dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  min-width: 160px;
-  background: rgba(255, 255, 255, 0.97);
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-md);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-  overflow: hidden;
-  z-index: 1000;
-}
-
-.language-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  cursor: pointer;
-  font-size: var(--app-text-md);
-  font-family: var(--app-font-family);
-  color: var(--td-text-color-primary);
-
-  .lang-flag {
-    font-size: var(--app-text-xl);
-    flex-shrink: 0;
-  }
-
-  .lang-label {
-    flex: 1;
-  }
-
-  .check-icon {
-    color: var(--td-success-color);
-    font-weight: 700;
-    font-size: var(--app-text-base);
-    flex-shrink: 0;
-  }
-
-  &:hover {
-    background: var(--td-bg-color-secondarycontainer);
-  }
-
-  &.active {
-    background: var(--td-success-color-light);
-    color: var(--td-brand-color-active);
-  }
+.login-copyright {
+  text-align: center;
+  color: #8190a5;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 16px 20px 24px;
+  letter-spacing: .01em;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 
 .form-card {
@@ -1304,15 +816,8 @@ onMounted(async () => {
 .form-title {
   font-size: var(--app-text-4xl);
   font-weight: 600;
-  color: var(--td-text-color-primary);
+  color: var(--auth-text);
   margin: 0 0 6px 0;
-  font-family: var(--app-font-family);
-}
-
-.form-welcome {
-  font-size: var(--app-text-md);
-  color: var(--td-text-color-secondary);
-  margin: 0;
   font-family: var(--app-font-family);
 }
 
@@ -1320,8 +825,8 @@ onMounted(async () => {
   margin: 10px 0 0;
   padding: 8px 12px;
   border-radius: var(--app-radius-md);
-  background: var(--td-success-color-light);
-  color: var(--td-brand-color-active);
+  background: var(--auth-soft);
+  color: var(--auth-hint-text);
   font-size: 12.5px;
   line-height: 1.5;
   font-family: var(--app-font-family);
@@ -1336,7 +841,7 @@ onMounted(async () => {
     position: relative;
     text-align: center;
     margin: 4px 0 14px;
-    color: var(--td-text-color-secondary);
+    color: var(--auth-muted);
     font-size: var(--app-text-md);
     font-family: var(--app-font-family);
 
@@ -1362,49 +867,68 @@ onMounted(async () => {
     border-radius: var(--app-radius-md);
     font-size: var(--app-text-lg);
     font-weight: 500;
-    border-color: var(--td-brand-color);
-    color: var(--td-brand-color);
+    border-color: var(--auth-link);
+    color: var(--auth-link);
 
-    &:hover {
-      border-color: var(--td-brand-color-active);
-      color: var(--td-brand-color-active);
-      background: var(--td-success-color-light);
+    &:hover:not(.t-is-disabled):not(.t-is-loading) {
+      border-color: var(--auth-link-hover);
+      color: var(--auth-link-hover);
+      background: var(--auth-soft);
+    }
+
+    &:active:not(.t-is-disabled):not(.t-is-loading) {
+      border-color: var(--auth-link-hover);
+      color: var(--auth-link-hover);
+      background: var(--auth-soft-active);
+    }
+
+    &.t-is-disabled {
+      border-color: var(--auth-disabled);
+      color: var(--auth-disabled);
+      background: transparent;
+    }
+
+    &:focus-visible {
+      outline: 3px solid var(--auth-focus);
+      outline-offset: 3px;
     }
   }
 }
 
 .form-subtitle {
   font-size: var(--app-text-md);
-  color: var(--td-text-color-secondary);
+  color: var(--auth-muted);
   margin: 0;
   font-family: var(--app-font-family);
 }
 
 .form-content {
-  :deep(.t-form-item__label) {
-    font-size: var(--app-text-base);
-    color: var(--td-text-color-primary);
-    font-weight: 500;
-    margin-bottom: 8px;
-    font-family: var(--app-font-family);
-    display: block;
-    text-align: left;
+  :deep(.t-form__label) {
+    color: var(--auth-text);
+  }
+
+  // The app focus rule reads the brand color from the input, while form validation
+  // sets status on its parent. Resolve that color locally to preserve status borders.
+  :deep(.t-form__controls.t-is-error) {
+    --td-brand-color: var(--td-error-color);
+  }
+
+  :deep(.t-form__controls.t-is-warning) {
+    --td-brand-color: var(--td-warning-color);
+  }
+
+  :deep(.t-form__controls.t-form--success-border.t-is-success) {
+    --td-brand-color: var(--td-success-color);
+  }
+
+  :deep(.t-form__controls .t-input--focused:not(.t-is-error):not(.t-is-warning):not(.t-is-success):not(.t-is-disabled)) {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--td-brand-color) 10%, transparent);
   }
 
   :deep(.t-input) {
-    border: 1px solid var(--td-component-stroke);
     border-radius: var(--app-radius-md);
     background: var(--td-bg-color-container);
     transition: all var(--app-motion-base);
-
-    &:focus-within {
-      border-color: var(--td-brand-color);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--td-brand-color) 10%, transparent);
-    }
-
-    &:hover {
-      border-color: var(--td-brand-color);
-    }
 
     .t-input__inner {
       border: none !important;
@@ -1418,6 +942,14 @@ onMounted(async () => {
         border: none !important;
         box-shadow: none !important;
         outline: none !important;
+      }
+    }
+
+    &:not(.t-is-disabled) .t-input__inner {
+      color: var(--auth-text);
+
+      &::placeholder {
+        color: var(--auth-placeholder);
       }
     }
 
@@ -1447,13 +979,23 @@ onMounted(async () => {
   font-weight: 500;
   font-family: var(--app-font-family);
   margin: 20px 0 16px 0;
+
+  &:active:not(.t-is-disabled):not(.t-is-loading) {
+    background-color: var(--td-brand-color-active);
+    border-color: var(--td-brand-color-active);
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--auth-focus);
+    outline-offset: 3px;
+  }
 }
 
 .oidc-divider {
   position: relative;
   margin: 4px 0 6px;
   text-align: center;
-  color: var(--td-text-color-placeholder);
+  color: var(--auth-muted);
   font-size: var(--app-text-sm);
 
   span {
@@ -1483,21 +1025,21 @@ onMounted(async () => {
 .form-footer {
   text-align: center;
   font-size: var(--app-text-base);
-  color: var(--td-text-color-secondary);
+  color: var(--auth-muted);
   font-family: var(--app-font-family);
   margin-top: 16px;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--td-component-stroke);
 
   .link-button {
-    color: var(--td-brand-color);
+    color: var(--auth-link);
     text-decoration: none;
     margin-left: 4px;
     font-weight: 500;
     transition: all var(--app-motion-base);
 
     &:hover {
-      color: var(--td-brand-color);
+      color: var(--auth-link-hover);
       text-decoration: underline;
     }
   }
@@ -1518,7 +1060,7 @@ onMounted(async () => {
     align-items: center;
     margin-bottom: 12px;
     font-size: var(--app-text-md);
-    color: var(--td-text-color-secondary);
+    color: var(--auth-muted);
     font-family: var(--app-font-family);
 
     &:last-child {
@@ -1529,8 +1071,8 @@ onMounted(async () => {
       width: 20px;
       height: 20px;
       border-radius: 50%;
-      background: var(--td-success-color-light);
-      color: var(--td-brand-color-active);
+      background: var(--auth-icon-bg);
+      color: var(--auth-link);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -1546,111 +1088,108 @@ onMounted(async () => {
   }
 }
 
-/* Responsive Design */
-@media (max-width: 1024px) {
-  .knowledge-node:nth-of-type(n + 13) {
-    display: none;
+/* The customer layout changes only the area around the existing form cards. */
+@media (min-width: 1500px) {
+  .login-main {
+    gap: 110px;
   }
 
-  .connection-line:nth-of-type(n + 13) {
-    display: none;
+  .showcase-section {
+    padding-bottom: 40px;
   }
 
-  .showcase-subtitle {
-    font-size: var(--app-text-2xl);
+  .showcase-description {
+    margin: 54px 0 58px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .login-main {
+    width: 89%;
+    gap: 42px;
   }
 
-  .header-logo {
-    top: 26px;
-    left: 40px;
-
-    .logo-image {
-      width: 152px;
-    }
+  .showcase-description {
+    margin: 30px 0 35px;
   }
 
-  .header-links {
-    top: 22px;
-    right: 22px;
+  .feature-tags {
     gap: 8px;
+  }
 
-    .link-text {
-      display: none;
-    }
+  .tag {
+    padding: 9px 12px;
+  }
 
-    .header-link {
-      padding: 10px;
-      gap: 0;
-    }
+  .tag-icon {
+    width: 27px;
+    height: 27px;
   }
 }
 
 @media (max-width: 768px) {
-  .login-layout {
+  .login-main {
+    width: min(90%, 480px);
+    display: flex;
     flex-direction: column;
-    padding-top: 64px;
-    box-sizing: border-box;
-  }
-
-  .knowledge-node:nth-of-type(n + 9) {
-    display: none;
-  }
-
-  .connection-line:nth-of-type(n + 9) {
-    display: none;
+    justify-content: center;
+    gap: 30px;
+    padding: 38px 0 26px;
   }
 
   .showcase-section {
-    flex: 0 0 auto;
-    min-height: 50vh;
-    padding: 40px 24px;
+    padding: 0;
+    text-align: center;
+    width: 100%;
   }
 
-  .showcase-content {
-    max-width: 100%;
-  }
+  .showcase-title {
+    font-size: clamp(26px, 6.5vw, 36px);
+    line-height: 1.35;
+    margin-bottom: 12px;
 
-  .header-logo {
-    top: 22px;
-    left: 30px;
-
-    .logo-image {
-      width: 140px;
+    span {
+      display: inline;
     }
   }
 
   .showcase-subtitle {
-    font-size: var(--app-text-xl);
-    margin-bottom: 24px;
+    font-size: 20px;
+  }
+
+  .showcase-description {
+    margin: 20px 0 22px;
+    font-size: 13px;
   }
 
   .feature-tags {
-    margin-bottom: 24px;
+    justify-content: center;
+    gap: 6px;
   }
 
-  .carousel-container {
-    margin-top: 24px;
+  .tag {
+    font-size: 12px;
+    padding: 7px 9px;
+    gap: 5px;
+  }
+
+  .tag-icon {
+    width: 23px;
+    height: 23px;
+
+    svg {
+      width: 15px;
+      height: 15px;
+    }
   }
 
   .form-section {
-    order: -1;
-    flex: 0 0 auto;
-    padding: 24px;
+    width: 100%;
   }
 
-  .header-links {
-    top: 18px;
-    right: 18px;
-    gap: 8px;
-
-    .link-text {
-      display: inline;
-    }
-
-    .header-link {
-      padding: 8px 12px;
-      font-size: var(--app-text-sm);
-    }
+  .login-copyright {
+    font-size: 11px;
+    padding: 12px 16px 20px;
   }
 
   .form-card {
@@ -1663,52 +1202,6 @@ onMounted(async () => {
 }
 
 @media (max-width: 480px) {
-  .animated-bg {
-    display: none;
-  }
-
-  .showcase-section {
-    padding: 32px 20px;
-  }
-
-  .header-logo {
-    top: 18px;
-    left: 20px;
-
-    .logo-image {
-      width: 132px;
-    }
-  }
-
-  .showcase-subtitle {
-    font-size: var(--app-text-base);
-  }
-
-  .tag {
-    font-size: var(--app-text-sm);
-    padding: 6px 16px;
-  }
-
-  .form-section {
-    padding: 20px;
-  }
-
-  .header-links {
-    top: 14px;
-    right: 14px;
-    gap: 6px;
-    flex-wrap: wrap;
-
-    .link-text {
-      display: none;
-    }
-
-    .header-link {
-      padding: 7px 10px;
-      font-size: var(--app-text-xs);
-    }
-  }
-
   .form-card {
     padding: 28px 20px;
   }
@@ -1717,67 +1210,20 @@ onMounted(async () => {
     margin-bottom: 24px;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-
-  .knowledge-node,
-  .connection-line {
-    animation: none !important;
-    transition: none !important;
-  }
-
-  .animated-bg {
-    display: none;
-  }
-}
 </style>
 
 <style lang="less">
 html[theme-mode="dark"] {
-  .login-layout {
-    background: linear-gradient(225deg, #011a14 0%, #032e22 15%, #043a2c 25%, #05503d 38%, #046647 50%, #038a56 65%, #049b60 78%, #06a06a 90%, #07b074 100%);
-  }
-
-  .knowledge-node {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.2);
-    box-shadow: 0 0 8px rgba(255, 255, 255, 0.15);
-  }
-
-  .connection-line {
-    stroke: rgba(255, 255, 255, 0.25);
-  }
-
-  .header-logo .logo-image {
-    filter: brightness(1.35);
-  }
-
-  .header-link {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.15);
-
-    &:hover {
-      background: rgba(255, 255, 255, 0.2);
-    }
-  }
-
-  .language-switch button {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.15);
-
-    &:hover {
-      background: rgba(255, 255, 255, 0.2);
-    }
-  }
-
-  .language-dropdown {
-    background: rgba(36, 36, 36, 0.97) !important;
-    border-color: var(--td-component-stroke) !important;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
-  }
-
-  .tag {
-    background: rgba(255, 255, 255, 0.12);
+  .login-layout .form-panel {
+    --auth-text: #edf2fa;
+    --auth-muted: #9ca8ba;
+    --auth-placeholder: #8b98ad;
+    --auth-hint-text: #b6d3fb;
+    --auth-soft: rgba(40, 124, 229, 0.18);
+    --auth-soft-active: rgba(40, 124, 229, 0.28);
+    --auth-icon-bg: rgba(40, 124, 229, 0.18);
+    --auth-link: #82b5fc;
+    --auth-link-hover: #a6ceff;
   }
 
   .form-card {
@@ -1789,25 +1235,8 @@ html[theme-mode="dark"] {
     background: rgba(36, 36, 36, 0.97);
   }
 
-  .form-content .t-input {
+  .login-layout .form-content .t-input {
     background: var(--td-bg-color-page) !important;
-    border-color: rgba(255, 255, 255, 0.1) !important;
-
-    &:hover {
-      border-color: var(--td-brand-color) !important;
-    }
-
-    &:focus-within {
-      border-color: var(--td-brand-color) !important;
-    }
-  }
-
-  .screenshot-swiper .swiper-pagination-bullet-active {
-    background: rgba(255, 255, 255, 0.9) !important;
-  }
-
-  .login-features .feature-icon {
-    background: rgba(6, 176, 77, 0.15);
   }
 }
 </style>

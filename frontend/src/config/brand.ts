@@ -5,6 +5,12 @@ export const BRAND = Object.freeze({
   slug: 'shunio',
   logo: '/brand/shunio-logo.png',
   icon: '/brand/shunio-icon.png',
+  sidebar: Object.freeze({
+    name: '华勤财务',
+    subtitle: '智慧审计平台',
+    displayName: '华勤财务智慧审计平台',
+    icon: '/brand/hqcw-icon.svg',
+  }),
   docsBaseUrl: '/help/',
   sandboxImage: 'shunio/sandbox:hqcw1127-v1.0.0',
   widgetScript: 'shunio-widget.js',

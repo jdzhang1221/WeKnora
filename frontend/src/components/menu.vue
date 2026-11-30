@@ -2,10 +2,15 @@
     <div class="aside_box" :class="{ 'aside_box--collapsed': uiStore.sidebarCollapsed, 'aside_box--resizing': uiStore.sidebarResizing }">
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
-            <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" :src="BRAND.logo" :alt="BRAND.displayName">
+            <button type="button" class="logo_box" :aria-label="BRAND.sidebar.displayName"
+                :title="BRAND.sidebar.displayName" @click="router.push('/platform/knowledge-bases')">
+                <img class="logo-icon" :src="BRAND.sidebar.icon" alt="" aria-hidden="true">
+                <span class="logo-wordmark">
+                    <span class="logo-name">{{ BRAND.sidebar.name }}</span>
+                    <span class="logo-subtitle">{{ BRAND.sidebar.subtitle }}</span>
+                </span>
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
-            </div>
+            </button>
             <div class="logo_actions">
                 <t-tooltip v-if="assistantStore.entry === 'sidebar'" :content="assistantName" placement="bottom">
                     <AssistantButton data-guide="assistant-entry" icon-only :icon-size="18" :label="assistantName"
@@ -1399,15 +1404,51 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     .logo_box {
         display: flex;
         align-items: center;
+        gap: 7px;
         flex: 1;
         min-width: 0;
         overflow: hidden;
+        padding: 0;
+        border: none;
+        border-radius: 4px;
+        background: none;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
 
-        .logo {
-            width: 144px;
-            max-width: 100%;
+        &:focus-visible {
+            outline: 2px solid #287ce5;
+            outline-offset: 2px;
+        }
+
+        .logo-icon {
+            width: 28px;
             height: 28px;
-            object-fit: cover;
+            flex-shrink: 0;
+            object-fit: contain;
+        }
+
+        .logo-wordmark {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+            white-space: nowrap;
+        }
+
+        .logo-name {
+            color: #263140;
+            font-size: 16px;
+            font-weight: 650;
+            line-height: 20px;
+            letter-spacing: .6px;
+        }
+
+        .logo-subtitle {
+            color: #758396;
+            font-size: 11px;
+            line-height: 13px;
+            letter-spacing: .3px;
         }
 
         .lite-badge {
@@ -2022,9 +2063,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// Keep the customer blue logo legible on the dark sidebar.
-html[theme-mode="dark"] .aside_box .logo_box .logo {
-    filter: brightness(1.35);
+// Keep the customer wordmark readable without changing the shared blue H.
+html[theme-mode="dark"] .aside_box .logo_box .logo-name {
+    color: #edf2fa;
+}
+
+html[theme-mode="dark"] .aside_box .logo_box .logo-subtitle {
+    color: #9ca8ba;
 }
 
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见
