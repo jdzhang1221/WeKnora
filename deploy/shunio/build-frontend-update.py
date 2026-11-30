@@ -247,10 +247,11 @@ def saved_runtime_identity(archive_path, portable_config_digest):
         allowed_types = {'application/vnd.oci.image.manifest.v1+json',
                          'application/vnd.docker.distribution.manifest.v2+json'}
         identity = descriptor.get('digest', '')
-        selected_platform = descriptor.get('platform', {})
+        selected_platform = descriptor.get('platform')
         if (descriptor.get('mediaType') not in allowed_types or not IDENTITY.fullmatch(identity)
-                or not isinstance(selected_platform, dict)
-                or selected_platform.get('os') != 'linux' or selected_platform.get('architecture') != 'amd64'):
+                or (selected_platform is not None and (
+                    not isinstance(selected_platform, dict)
+                    or selected_platform.get('os') != 'linux' or selected_platform.get('architecture') != 'amd64'))):
             fail('Saved OCI descriptor is not one linux/amd64 image manifest')
         manifest, raw = read_json('blobs/sha256/' + identity.removeprefix('sha256:'))
         if hashlib.sha256(raw).hexdigest() != identity.removeprefix('sha256:') or descriptor.get('size') != len(raw):
@@ -260,6 +261,19 @@ def saved_runtime_identity(archive_path, portable_config_digest):
                 or not isinstance(manifest.get('config'), dict)
                 or manifest['config'].get('digest') != portable_config_digest):
             fail('Saved OCI image manifest is not bound to the verified frontend config')
+        config, config_raw = read_json('blobs/sha256/' + portable_config_digest.removeprefix('sha256:'))
+        if (hashlib.sha256(config_raw).hexdigest() != portable_config_digest.removeprefix('sha256:')
+                or manifest['config'].get('size') != len(config_raw)
+                or not isinstance(config, dict) or config.get('os') != 'linux'
+                or config.get('architecture') != 'amd64'):
+            fail('Saved OCI config size/digest/platform differs from the verified frontend')
+        legacy, _ = read_json('manifest.json')
+        layers = manifest.get('layers')
+        if (not isinstance(layers, list) or any(not isinstance(layer, dict)
+                or not IDENTITY.fullmatch(layer.get('digest', '')) for layer in layers)
+                or not isinstance(legacy, list) or len(legacy) != 1
+                or legacy[0].get('Layers') != ['blobs/sha256/' + layer['digest'].removeprefix('sha256:') for layer in layers]):
+            fail('Saved OCI and legacy runtime layer lists differ')
         return identity
 
 

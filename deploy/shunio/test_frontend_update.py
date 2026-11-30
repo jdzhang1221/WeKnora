@@ -39,16 +39,23 @@ def make_archive(destination, refs):
 
 
 def add_oci_index(destination, config_digest, *, wrong_config=False, wrong_hash=False,
-                  wrong_size=False, architecture='amd64'):
+                  wrong_size=False, architecture='amd64', include_platform=True):
     media_type = 'application/vnd.oci.image.manifest.v1+json'
+    with tarfile.open(destination) as archive:
+        config_size = archive.getmember('blobs/sha256/' + config_digest.removeprefix('sha256:')).size
     manifest = json.dumps({'schemaVersion': 2, 'mediaType': media_type,
-                           'config': {'digest': 'sha256:' + '0' * 64 if wrong_config else config_digest},
+                           'config': {'digest': 'sha256:' + '0' * 64 if wrong_config else config_digest,
+                                      'size': config_size},
                            'layers': []}).encode()
     manifest_digest = '0' * 64 if wrong_hash else hashlib.sha256(manifest).hexdigest()
     index = json.dumps({'schemaVersion': 2, 'mediaType': 'application/vnd.oci.image.index.v1+json',
                         'manifests': [{'mediaType': media_type, 'digest': 'sha256:' + manifest_digest,
                                        'size': len(manifest) + int(wrong_size),
                                        'platform': {'os': 'linux', 'architecture': architecture}}]}).encode()
+    if not include_platform:
+        parsed = json.loads(index)
+        parsed['manifests'][0].pop('platform')
+        index = json.dumps(parsed).encode()
     with tarfile.open(destination, 'a') as archive:
         for filename, content in [('index.json', index), ('blobs/sha256/' + manifest_digest, manifest)]:
             member = tarfile.TarInfo(filename)
@@ -374,13 +381,14 @@ class FrontendUpdateTests(unittest.TestCase):
             destination / 'images.tar', frontend['portable_config_digest']))
 
     def test_saved_oci_identity_checks_hash_size_platform_and_config_binding(self):
-        cases = [{}, {'wrong_config': True}, {'wrong_hash': True},
-                 {'wrong_size': True}, {'architecture': 'arm64'}]
-        for index, options in enumerate(cases):
+        cases = [({}, True), ({'include_platform': False}, True),
+                 ({'wrong_config': True}, False), ({'wrong_hash': True}, False),
+                 ({'wrong_size': True}, False), ({'architecture': 'arm64'}, False)]
+        for index, (options, valid) in enumerate(cases):
             archive = self.directory / f'oci-{index}.tar'
             portable = make_archive(archive, [NEW_REF])
             identity = add_oci_index(archive, portable, **options)
-            if not options:
+            if valid:
                 self.assertEqual(update.saved_runtime_identity(archive, portable), identity)
             else:
                 with self.subTest(options=options), self.assertRaises(RuntimeError):
